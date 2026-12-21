@@ -64,8 +64,8 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
   const dims = ASPECT_DIMENSIONS[input.aspectRatio];
   const { width, height } = dims;
   const isVertical = height > width;
-  // Crisp 8 fps animation frames upscaled cleanly to 24 fps H.264 stream = fast Cloud Run / local render + smooth visuals
-  const animFps = 8;
+  // Fast 3 fps animation frames upscaled cleanly to 24 fps H.264 stream = much faster Cloud Run render
+  const animFps = 3;
   const outputFps = 24;
 
   const jobDir = resolveSafeJobDir(input.jobId);
@@ -118,8 +118,8 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
     syncedScenes.push({ ...scene, actualAudioDurationSec: durationSec });
     sceneAudioPaths.push(normWavPath);
 
-    // Cap per-scene unique animation frames for crisp, predictable render time
-    const frameCount = Math.min(48, Math.max(12, Math.round(durationSec * animFps)));
+    // Cap per-scene unique animation frames for crisp, fast render time
+    const frameCount = Math.min(24, Math.max(8, Math.round(durationSec * animFps)));
     const stepFps = frameCount / durationSec;
 
     input.onProgress(
@@ -159,8 +159,8 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
       '-i', normWavPath,
       '-vf', `fps=${outputFps},format=yuv420p`,
       '-c:v', 'libx264',
-      '-preset', 'veryfast',
-      '-crf', '22',
+      '-preset', 'ultrafast',
+      '-crf', '23',
       '-c:a', 'aac',
       '-b:a', '160k',
       '-shortest',
@@ -203,11 +203,7 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
     '-f', 'concat',
     '-safe', '0',
     '-i', videoConcatList,
-    '-c:v', 'libx264',
-    '-preset', 'veryfast',
-    '-crf', '21',
-    '-c:a', 'aac',
-    '-b:a', '160k',
+    '-c', 'copy',
     mergedNoSubPath,
   ]);
 
