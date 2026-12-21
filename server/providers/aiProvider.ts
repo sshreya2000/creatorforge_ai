@@ -12,13 +12,23 @@ import type {
 // Module-scope shared client respecting Vertex AI primary on GCP & server-side GEMINI_API_KEY in preview
 let sharedAiClient: GoogleGenAI | null = null;
 
+function resolveVertexLocation(region: string): string {
+  const normalized = region.trim().toLowerCase();
+  if (normalized === 'global' || normalized === 'us' || normalized === 'eu') {
+    return normalized;
+  }
+  if (normalized.startsWith('us-')) return 'us';
+  if (normalized.startsWith('europe-')) return 'eu';
+  return 'global';
+}
+
 function getAiClient(): { client: GoogleGenAI; provider: 'vertex-ai' | 'gemini-api' } {
   if (SERVER_CONFIG.useVertexAi) {
     if (!sharedAiClient) {
       sharedAiClient = new GoogleGenAI({
         vertexai: true,
         project: SERVER_CONFIG.gcpProjectId,
-        location: SERVER_CONFIG.gcpRegion,
+        location: resolveVertexLocation(SERVER_CONFIG.gcpRegion),
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
       });
     }
