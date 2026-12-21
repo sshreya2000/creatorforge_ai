@@ -1,0 +1,6 @@
+{
+  "name": "CreatorForge AI",
+  "description": "AI-powered faceless technical video studio that turns engineering and AI topics into scripted, storyboarded, voiced, and animated MP4 videos generated on demand for instant download.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
