@@ -9,7 +9,7 @@ export const SERVER_CONFIG = {
   gcpProjectId: process.env.GOOGLE_CLOUD_PROJECT || '',
   gcpRegion: process.env.GOOGLE_CLOUD_REGION || 'us-central1',
   enableCloudTts: process.env.ENABLE_CLOUD_TTS === 'true',
-  geminiModel: process.env.GEMINI_MODEL || 'gemini-helium',
+  geminiModel: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
   ttsModel: process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-lite-tts',
   hasGeminiApiKey: Boolean(process.env.GEMINI_API_KEY),
   tempRenderRoot: path.resolve(os.tmpdir(), 'creatorforge-renders'),
