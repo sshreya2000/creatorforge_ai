@@ -72,11 +72,11 @@ export function SettingsView({
               onChange={(e) => update('defaultVoice', e.target.value as NarrationVoice)}
               className="w-full rounded-lg border border-slate-700/80 bg-[#0B0F17] px-3 py-2 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
             >
-              <option value="Kore">Kore — Clear Technical Educator</option>
-              <option value="Charon">Charon — Deep Systems Architect</option>
-              <option value="Puck">Puck — Bright Energetic Host</option>
-              <option value="Fenrir">Fenrir — Direct Engineering Narrator</option>
-              <option value="Zephyr">Zephyr — Smooth Explainer Voice</option>
+              <option value="Kore">Kore — Firm Technical Educator (Female)</option>
+              <option value="Zephyr">Zephyr — Bright Explainer Voice (Female)</option>
+              <option value="Aoede">Aoede — Breezy Engaging Host (Female)</option>
+              <option value="Leda">Leda — Youthful Energetic Narrator (Female)</option>
+              <option value="Sulafat">Sulafat — Warm Storytelling Guide (Female)</option>
             </select>
           </div>
 

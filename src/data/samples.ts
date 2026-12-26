@@ -226,7 +226,7 @@ class OrderController {
     targetDurationSec: 72,
     aspectRatio: '16:9',
     visualStyle: 'Blueprint Architecture',
-    narrationVoice: 'Charon',
+    narrationVoice: 'Aoede',
     narrationStyle: 'Calm, authoritative systems architect',
     targetPlatform: 'Cross-Platform',
     status: 'Draft',

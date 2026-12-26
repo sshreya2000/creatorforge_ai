@@ -16,7 +16,7 @@ export type VisualStyle =
   | 'Code Walkthrough Focus'
   | 'High-Contrast Editorial';
 
-export type NarrationVoice = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
+export type NarrationVoice = 'Kore' | 'Zephyr' | 'Aoede' | 'Leda' | 'Sulafat';
 
 export type ProjectStatus =
   | 'Draft'

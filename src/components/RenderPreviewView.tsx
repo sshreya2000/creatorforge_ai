@@ -600,11 +600,11 @@ export function RenderPreviewView({
                     }
                     className="w-full rounded-lg border border-slate-700/80 bg-[#0B0F17] px-2.5 py-2 text-[13px] text-slate-100 focus:border-blue-500 focus:outline-none"
                   >
-                    <option value="Kore">Kore (Clear Educator)</option>
-                    <option value="Charon">Charon (Deep Architect)</option>
-                    <option value="Puck">Puck (Energetic Host)</option>
-                    <option value="Fenrir">Fenrir (Direct Tech)</option>
-                    <option value="Zephyr">Zephyr (Smooth Guide)</option>
+                    <option value="Kore">Kore (Female · Firm Educator)</option>
+                    <option value="Zephyr">Zephyr (Female · Bright Guide)</option>
+                    <option value="Aoede">Aoede (Female · Breezy Host)</option>
+                    <option value="Leda">Leda (Female · Youthful)</option>
+                    <option value="Sulafat">Sulafat (Female · Warm)</option>
                   </select>
                 </div>
                 <div className="flex items-end">

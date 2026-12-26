@@ -71,7 +71,7 @@ const storyboardRequestSchema = z.object({
 
 const ttsRequestSchema = z.object({
   text: z.string().min(2).max(3500),
-  voice: z.enum(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']).default('Kore'),
+  voice: z.enum(['Kore', 'Zephyr', 'Aoede', 'Leda', 'Sulafat']).default('Kore'),
   style: z.string().max(300).optional(),
   language: z.string().max(40).optional(),
 });

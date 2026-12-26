@@ -64,8 +64,8 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
   const dims = ASPECT_DIMENSIONS[input.aspectRatio];
   const { width, height } = dims;
   const isVertical = height > width;
-  // Fast 3 fps animation frames upscaled cleanly to 24 fps H.264 stream = much faster Cloud Run render
-  const animFps = 3;
+  // Fast 2 fps animation frames upscaled cleanly to 24 fps H.264 stream = fast Cloud Run render & small MP4
+  const animFps = 2;
   const outputFps = 24;
 
   const jobDir = resolveSafeJobDir(input.jobId);
@@ -119,7 +119,7 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
     sceneAudioPaths.push(normWavPath);
 
     // Cap per-scene unique animation frames for crisp, fast render time
-    const frameCount = Math.min(24, Math.max(8, Math.round(durationSec * animFps)));
+    const frameCount = Math.min(16, Math.max(6, Math.round(durationSec * animFps)));
     const stepFps = frameCount / durationSec;
 
     input.onProgress(
@@ -160,7 +160,7 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
       '-vf', `fps=${outputFps},format=yuv420p`,
       '-c:v', 'libx264',
       '-preset', 'ultrafast',
-      '-crf', '23',
+      '-crf', '24',
       '-c:a', 'aac',
       '-b:a', '160k',
       '-shortest',
@@ -256,8 +256,8 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
         '-i', 'merged_audio.mp4',
         '-vf', 'ass=subtitles.ass',
         '-c:v', 'libx264',
-        '-preset', 'veryfast',
-        '-crf', '21',
+        '-preset', 'ultrafast',
+        '-crf', '24',
         '-c:a', 'copy',
         '-movflags', '+faststart',
         'output.mp4',
