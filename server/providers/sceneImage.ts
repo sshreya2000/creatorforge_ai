@@ -1,5 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
-import { SERVER_CONFIG, resolveVertexLocation } from '../config';
+import { SERVER_CONFIG } from '../config';
 
 /** One still image per scene. It becomes the first frame of that scene's video clip. */
 export async function generateSceneImage(params: {
@@ -12,7 +12,7 @@ export async function generateSceneImage(params: {
     ? new GoogleGenAI({
         vertexai: true,
         project: SERVER_CONFIG.gcpProjectId,
-        location: resolveVertexLocation(SERVER_CONFIG.gcpRegion),
+        location: 'global',
       })
     : new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 

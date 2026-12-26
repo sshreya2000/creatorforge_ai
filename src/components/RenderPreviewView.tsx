@@ -249,11 +249,11 @@ export function RenderPreviewView({
     }
   };
 
-  const handleGeneratePresenter = async () => {
+  const handleGeneratePresenter = async (forceRegenerate = false) => {
     setVideoGenError(null);
     setGeneratingPresenter(true);
     try {
-      const presenter = await requestGeneratePresenterRef({ forceRegenerate: true });
+      const presenter = await requestGeneratePresenterRef({ forceRegenerate });
       onUpdateProject({
         ...project,
         presenter,
@@ -266,15 +266,31 @@ export function RenderPreviewView({
     }
   };
 
+  const aiScenes = scenes.filter((s) => s.visualMode === 'ai_3d_video');
+  const approvedAiScenes = aiScenes.filter((s) => Boolean(s.sceneImageBase64) && Boolean(s.sceneImageApproved));
+  const unapprovedAiScenes = aiScenes.filter((s) => !s.sceneImageBase64 || !s.sceneImageApproved);
+  const readyToAnimateAiScenes = approvedAiScenes.filter((s) => !s.generatedClipBase64);
+
   const handleGenerateAll3dClips = async () => {
     setVideoGenError(null);
     setGenerating3dAll(true);
     let working = project;
     try {
-      for (const sc of project.scenes) {
+      if (!working.presenter?.referenceImageBase64) {
+        const presenter = await requestGeneratePresenterRef({ forceRegenerate: false });
+        working = {
+          ...working,
+          presenter,
+          updatedAt: new Date().toISOString(),
+        };
+        onUpdateProject(working);
+      }
+
+      for (const sc of working.scenes) {
+        if (sc.visualMode !== 'ai_3d_video') continue;
+        if (!sc.sceneImageBase64 || !sc.sceneImageApproved) continue;
         if (sc.generatedClipBase64) continue;
-        // Code and diagram scenes stay as sharp drawn graphics
-        if (sc.visualMode && sc.visualMode !== 'ai_3d_video') continue;
+
         const prompt =
           sc.videoPrompt ||
           `${sc.title}. ${sc.visualDescription}. ${sc.animationInstructions}`;
@@ -287,6 +303,8 @@ export function RenderPreviewView({
           characterConsistency: true,
           referenceImageBase64: working.presenter?.referenceImageBase64,
           referenceImageMimeType: working.presenter?.referenceImageMimeType,
+          sceneImageBase64: sc.sceneImageBase64,
+          sceneImageMimeType: sc.sceneImageMimeType,
         });
         working = {
           ...working,
@@ -660,31 +678,69 @@ export function RenderPreviewView({
               </div>
 
               {renderEngine !== 'svg-fast' && (
-                <div className="rounded-lg border border-slate-800/80 bg-[#0B0F17]/70 p-3.5 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[12.5px] font-medium text-slate-200">
-                      3D AI Clips ({scenes.filter((s) => Boolean(s.generatedClipBase64)).length}/{scenes.length} ready)
-                      {project.presenter?.referenceImageBase64 ? ' · Maya Reference Locked' : ''}
-                    </span>
+                <div className="rounded-lg border border-slate-800/80 bg-[#0B0F17]/70 p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      {project.presenter?.referenceImageBase64 && (
+                        <img
+                          src={`data:${project.presenter.referenceImageMimeType || 'image/png'};base64,${project.presenter.referenceImageBase64}`}
+                          alt="Maya presenter reference"
+                          className="h-14 w-14 rounded-lg border border-slate-700/80 object-cover shrink-0"
+                        />
+                      )}
+                      <div>
+                        <p className="text-[12.5px] font-medium text-slate-200">
+                          3D AI Clips ({aiScenes.filter((s) => Boolean(s.generatedClipBase64)).length}/{aiScenes.length} AI scenes ready)
+                        </p>
+                        <p className="text-[11.5px] text-slate-400">
+                          {project.presenter?.referenceImageBase64
+                            ? 'Maya Reference Locked (saved locally)'
+                            : 'No Maya reference yet — will be created automatically if needed'}
+                        </p>
+                      </div>
+                    </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         disabled={generatingPresenter || generating3dAll}
-                        onClick={handleGeneratePresenter}
+                        onClick={() => handleGeneratePresenter(Boolean(project.presenter?.referenceImageBase64))}
                         className="rounded-md border border-slate-700 px-2.5 py-1.5 text-[12px] font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
                       >
-                        {generatingPresenter ? 'Generating Maya...' : project.presenter?.referenceImageBase64 ? 'Refresh Maya Ref' : 'Generate Maya 3D Ref'}
+                        {generatingPresenter
+                          ? 'Generating Maya...'
+                          : project.presenter?.referenceImageBase64
+                            ? 'Refresh Maya Ref'
+                            : 'Generate Maya 3D Ref'}
                       </button>
                       <button
                         type="button"
-                        disabled={generating3dAll || generatingPresenter}
+                        disabled={generating3dAll || generatingPresenter || readyToAnimateAiScenes.length === 0}
                         onClick={handleGenerateAll3dClips}
                         className="rounded-md bg-indigo-600 px-2.5 py-1.5 text-[12px] font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
                       >
-                        {generating3dAll ? 'Generating 3D Clips...' : 'Generate 3D Clips (Veo / Omni)'}
+                        {generating3dAll
+                          ? 'Generating 3D Clips...'
+                          : `Generate 3D Clips (${readyToAnimateAiScenes.length} approved)`}
                       </button>
                     </div>
                   </div>
+                  {unapprovedAiScenes.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-200">
+                      <span>
+                        Needs image approval in Storyboard ({unapprovedAiScenes.length}):{' '}
+                        {unapprovedAiScenes
+                          .map((s) => `Scene ${s.order} (${s.title})`)
+                          .join(', ')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onGoToStoryboard}
+                        className="underline font-medium hover:text-amber-100 shrink-0"
+                      >
+                        Review in Storyboard
+                      </button>
+                    </div>
+                  )}
                   {videoGenError && (
                     <p className="text-[12px] text-rose-300">{videoGenError}</p>
                   )}

@@ -5,16 +5,25 @@ const PROJECTS_KEY = 'creatorforge.projects.v1';
 const USAGE_KEY = 'creatorforge.usage.v1';
 const SETTINGS_KEY = 'creatorforge.settings.v1';
 
-// Intentionally strip transient audioBase64 before persisting to localStorage
-// so no media blobs are stored permanently and localStorage stays tiny & fast.
+// Strip transient media blobs (audio, scene images, presenter image) before writing to localStorage
+// so localStorage stays tiny & fast; images are persisted in IndexedDB instead.
 function stripTransientMedia(project: VideoProject): VideoProject {
   return {
     ...project,
+    presenter: project.presenter
+      ? {
+          ...project.presenter,
+          referenceImageBase64: undefined,
+          referenceImageMimeType: undefined,
+        }
+      : undefined,
     scenes: project.scenes.map((scene) => ({
       ...scene,
       audioBase64: undefined,
       audioMimeType: undefined,
       audioGeneratedAt: undefined,
+      sceneImageBase64: undefined,
+      sceneImageMimeType: undefined,
     })),
   };
 }

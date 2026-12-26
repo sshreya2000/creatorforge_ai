@@ -1,6 +1,11 @@
 import { GoogleGenAI } from '@google/genai';
 import { SERVER_CONFIG, resolveVertexLocation } from '../config';
-import { buildCharacterConsistencyPrompt, getActivePresenter } from './presenter';
+import {
+  buildCharacterConsistencyPrompt,
+  generatePresenterReferenceImage,
+  getActivePresenter,
+  setPresenterReferenceCache,
+} from './presenter';
 import { generateSceneImage } from './sceneImage';
 import type { AspectRatio, GenerationQuality, PresenterProfile } from '../../src/types/studio';
 
@@ -14,6 +19,8 @@ export interface GenerateVideoClipInput {
   presenter?: PresenterProfile;
   referenceImageBase64?: string;
   referenceImageMimeType?: string;
+  sceneImageBase64?: string;
+  sceneImageMimeType?: string;
   preferredEngine?: 'auto' | 'veo' | 'omni';
 }
 
@@ -116,23 +123,36 @@ async function generateWithVeo(
   const ai = getVertexVideoClient();
   const model = pickVeoModel(input.quality ?? 'premium');
 
-  const refImageB64 =
+  let refImageB64 =
     input.referenceImageBase64 ||
     (input.useFemalePresenter && input.characterConsistency
       ? (input.presenter || getActivePresenter()).referenceImageBase64
       : undefined);
-  const refImageMime =
+  let refImageMime =
     input.referenceImageMimeType ||
     (input.presenter || getActivePresenter()).referenceImageMimeType ||
     'image/png';
 
-  // A fresh image for this scene (same presenter), then animate that image
-  const sceneImage = await generateSceneImage({
-    scenePrompt: promptUsed,
-    aspectRatio: input.aspectRatio === '9:16' ? '9:16' : '16:9',
-    characterRefBase64: refImageB64,
-    characterRefMimeType: refImageMime,
-  });
+  if (input.referenceImageBase64) {
+    setPresenterReferenceCache(input.referenceImageBase64, refImageMime);
+  } else if (!refImageB64 && (input.useFemalePresenter ?? true) && (input.characterConsistency ?? true)) {
+    const generated = await generatePresenterReferenceImage();
+    refImageB64 = generated.referenceImageBase64;
+    refImageMime = generated.referenceImageMimeType || 'image/png';
+  }
+
+  // Use approved scene image if provided; otherwise generate a fresh image for this scene
+  const sceneImage = input.sceneImageBase64
+    ? {
+        base64: input.sceneImageBase64,
+        mimeType: input.sceneImageMimeType || 'image/png',
+      }
+    : await generateSceneImage({
+        scenePrompt: promptUsed,
+        aspectRatio: input.aspectRatio === '9:16' ? '9:16' : '16:9',
+        characterRefBase64: refImageB64,
+        characterRefMimeType: refImageMime,
+      });
   // Veo 3.1 accepts 4, 6 or 8 seconds
   const wanted = input.durationSec ?? 6;
   const veoDuration = wanted <= 4 ? 4 : wanted <= 6 ? 6 : 8;
@@ -199,7 +219,7 @@ async function generateWithVeo(
     mimeType: firstVideo.mimeType || 'video/mp4',
     modelUsed: model,
     providerUsed: 'veo-vertex-ai',
-    durationSec: Math.max(4, Math.min(8, Math.round(input.durationSec ?? 6))),
+    durationSec: veoDuration,
     promptUsed,
   };
 }

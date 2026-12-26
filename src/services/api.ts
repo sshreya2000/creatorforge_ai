@@ -139,10 +139,15 @@ export async function requestStartRender(params: {
   subtitlePosition?: 'bottom' | 'center-lower';
   subtitleFontScale?: number;
 }): Promise<RenderJob> {
+  const sanitizedScenes = params.scenes.map((sc) => ({
+    ...sc,
+    sceneImageBase64: undefined,
+    sceneImageMimeType: undefined,
+  }));
   const res = await fetch('/api/render/jobs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
+    body: JSON.stringify({ ...params, scenes: sanitizedScenes }),
   });
   return parseJsonResponse<RenderJob>(res);
 }
@@ -164,6 +169,26 @@ export async function requestGeneratePresenterRef(params?: {
   return parseJsonResponse<PresenterProfile>(res);
 }
 
+export async function requestGenerateSceneImage(params: {
+  prompt: string;
+  aspectRatio: AspectRatio;
+  useFemalePresenter?: boolean;
+  characterConsistency?: boolean;
+  referenceImageBase64?: string;
+  referenceImageMimeType?: string;
+}): Promise<{
+  imageBase64: string;
+  mimeType: string;
+  presenter: PresenterProfile;
+}> {
+  const res = await fetch('/api/ai/scene-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  return parseJsonResponse(res);
+}
+
 export async function requestGenerateAi3dClip(params: {
   prompt: string;
   aspectRatio: AspectRatio;
@@ -174,6 +199,8 @@ export async function requestGenerateAi3dClip(params: {
   preferredEngine?: 'auto' | 'veo' | 'omni';
   referenceImageBase64?: string;
   referenceImageMimeType?: string;
+  sceneImageBase64?: string;
+  sceneImageMimeType?: string;
 }): Promise<{
   videoBase64: string;
   mimeType: string;

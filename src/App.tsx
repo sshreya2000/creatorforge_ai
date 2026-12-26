@@ -12,6 +12,13 @@ import { LibraryView } from './components/LibraryView';
 import { UsageBillingView } from './components/UsageBillingView';
 import { SettingsView } from './components/SettingsView';
 import {
+  deleteProjectSceneImages,
+  loadAllSceneImages,
+  loadPresenterMedia,
+  savePresenterMedia,
+  saveSceneImageMedia,
+} from './lib/mediaDb';
+import {
   loadProjects,
   loadSettings,
   loadUsageRecords,
@@ -91,6 +98,39 @@ export default function App() {
     void refreshServer();
   }, [refreshServer]);
 
+  // Hydrate presenter reference and scene images from IndexedDB on startup
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([loadPresenterMedia(), loadAllSceneImages()])
+      .then(([savedPresenter, sceneImgMap]) => {
+        if (cancelled) return;
+        setProjects((prev) =>
+          prev.map((proj) => ({
+            ...proj,
+            presenter: proj.presenter?.referenceImageBase64
+              ? proj.presenter
+              : savedPresenter || proj.presenter,
+            scenes: proj.scenes.map((sc) => {
+              const stored = sceneImgMap[`${proj.id}:${sc.id}`];
+              if (!stored || sc.sceneImageBase64) return sc;
+              return {
+                ...sc,
+                sceneImageBase64: stored.base64,
+                sceneImageMimeType: stored.mimeType,
+                sceneImageGeneratedAt: stored.generatedAt || sc.sceneImageGeneratedAt,
+              };
+            }),
+          }))
+        );
+      })
+      .catch(() => {
+        // Ignore IndexedDB errors gracefully
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const activeRenderCount = renderJobs.filter((j) =>
     ['queued', 'rendering_frames', 'mixing_audio', 'burning_subtitles'].includes(j.status)
   ).length;
@@ -105,6 +145,20 @@ export default function App() {
   }, [activeRenderCount, refreshServer]);
 
   const handleUpdateProject = useCallback((updated: VideoProject) => {
+    if (updated.presenter?.referenceImageBase64) {
+      void savePresenterMedia(updated.presenter);
+    }
+    for (const sc of updated.scenes) {
+      if (sc.sceneImageBase64) {
+        void saveSceneImageMedia(
+          updated.id,
+          sc.id,
+          sc.sceneImageBase64,
+          sc.sceneImageMimeType || 'image/png',
+          sc.sceneImageGeneratedAt
+        );
+      }
+    }
     setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
   }, []);
 
@@ -116,6 +170,7 @@ export default function App() {
 
   const handleDeleteProject = useCallback(
     (id: string) => {
+      void deleteProjectSceneImages(id);
       setProjects((prev) => {
         const next = prev.filter((p) => p.id !== id);
         if (selectedProjectId === id) {

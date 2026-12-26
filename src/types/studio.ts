@@ -175,6 +175,11 @@ export interface StoryboardScene {
   soundEffects?: string[];
   kidFriendlyAnalogy?: string;
   visualMode?: SceneVisualMode;
+  // Ephemeral scene opening-frame image (stored in IndexedDB, never localStorage)
+  sceneImageBase64?: string;
+  sceneImageMimeType?: string;
+  sceneImageApproved?: boolean;
+  sceneImageGeneratedAt?: string;
   // Ephemeral generated AI 3D video clip
   generatedClipBase64?: string;
   generatedClipMimeType?: string;

@@ -1,5 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
-import { SERVER_CONFIG, resolveVertexLocation } from '../config';
+import { SERVER_CONFIG } from '../config';
 import type { PresenterProfile } from '../../src/types/studio';
 
 /**
@@ -48,7 +48,7 @@ function getImageClient(): GoogleGenAI {
     return new GoogleGenAI({
       vertexai: true,
       project: SERVER_CONFIG.gcpProjectId,
-      location: resolveVertexLocation(SERVER_CONFIG.gcpRegion),
+      location: 'global',
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
   }

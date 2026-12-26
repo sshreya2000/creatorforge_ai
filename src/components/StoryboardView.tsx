@@ -3,16 +3,21 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  Check,
+  CheckCheck,
+  Image as ImageIcon,
   Loader2,
   Plus,
+  RefreshCw,
   Trash2,
   Wand2,
 } from 'lucide-react';
 import { SceneVisualPreview } from './SceneVisualPreview';
 import { estimateStoryboardCost, formatDuration, formatUsd } from '../lib/cost';
-import { requestGenerateStoryboard } from '../services/api';
+import { requestGenerateSceneImage, requestGenerateStoryboard } from '../services/api';
 import type {
   SceneTransition,
+  SceneVisualMode,
   StoryboardScene,
   VideoProject,
   VisualType,
@@ -63,6 +68,7 @@ export function StoryboardView({
     project?.scenes[0]?.id ?? null
   );
   const [generating, setGenerating] = useState(false);
+  const [generatingImageSceneId, setGeneratingImageSceneId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [targetSceneCount, setTargetSceneCount] = useState(10);
 
@@ -168,6 +174,65 @@ export function StoryboardView({
     });
   };
 
+  const handleGenerateSceneImage = async (scene: StoryboardScene) => {
+    setError(null);
+    setGeneratingImageSceneId(scene.id);
+    try {
+      const prompt =
+        scene.videoPrompt?.trim() ||
+        `${scene.title}. ${scene.visualDescription}. ${scene.animationInstructions}`;
+      const res = await requestGenerateSceneImage({
+        prompt,
+        aspectRatio: project.aspectRatio,
+        useFemalePresenter: project.generationOptions?.useFemalePresenter ?? true,
+        characterConsistency: project.generationOptions?.characterConsistency ?? true,
+        referenceImageBase64: project.presenter?.referenceImageBase64,
+        referenceImageMimeType: project.presenter?.referenceImageMimeType,
+      });
+
+      onUpdateProject({
+        ...project,
+        presenter: res.presenter?.referenceImageBase64 ? res.presenter : project.presenter,
+        scenes: scenes.map((s) =>
+          s.id === scene.id
+            ? {
+                ...s,
+                sceneImageBase64: res.imageBase64,
+                sceneImageMimeType: res.mimeType,
+                sceneImageApproved: false,
+                sceneImageGeneratedAt: new Date().toISOString(),
+                generatedClipBase64: undefined,
+                generatedClipMimeType: undefined,
+                generatedClipModel: undefined,
+                generatedClipAt: undefined,
+              }
+            : s
+        ),
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not generate scene image.');
+    } finally {
+      setGeneratingImageSceneId(null);
+    }
+  };
+
+  const handleApproveAllImages = () => {
+    onUpdateProject({
+      ...project,
+      scenes: scenes.map((s) =>
+        s.visualMode === 'ai_3d_video' && s.sceneImageBase64
+          ? { ...s, sceneImageApproved: true }
+          : s
+      ),
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const unapprovedReadyCount = scenes.filter(
+    (s) => s.visualMode === 'ai_3d_video' && Boolean(s.sceneImageBase64) && !s.sceneImageApproved
+  ).length;
+
   const moveScene = (index: number, delta: -1 | 1) => {
     const target = index + delta;
     if (target < 0 || target >= scenes.length) return;
@@ -237,6 +302,15 @@ export function StoryboardView({
             {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
             {generating ? 'Generating...' : scenes.length ? 'Rebuild with AI' : 'Generate Storyboard'}
           </button>
+          {scenes.length > 0 && unapprovedReadyCount > 0 && (
+            <button
+              onClick={handleApproveAllImages}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-500/20"
+            >
+              <CheckCheck className="h-4 w-4" />
+              Approve All ({unapprovedReadyCount})
+            </button>
+          )}
           {scenes.length > 0 && (
             <button
               onClick={onProceedToRender}
@@ -318,6 +392,13 @@ export function StoryboardView({
                       </p>
                       <p className="mt-0.5 text-[12px] text-slate-400">
                         {VISUAL_TYPE_OPTIONS.find((o) => o.value === scene.visualType)?.label ?? scene.visualType}
+                        {scene.visualMode === 'ai_3d_video'
+                          ? scene.sceneImageApproved
+                            ? ' · Image approved'
+                            : scene.sceneImageBase64
+                              ? ' · Needs approval'
+                              : ' · Needs image'
+                          : ' · Drawn graphic'}
                         {scene.audioBase64 ? ' · Voice ready' : ''}
                       </p>
                     </button>
@@ -365,6 +446,74 @@ export function StoryboardView({
                 progress={0.85}
               />
 
+              {activeScene.visualMode === 'ai_3d_video' && (
+                <div className="rounded-xl border border-slate-800/80 bg-[#0F1522] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[13px] font-semibold text-slate-100">
+                        AI Scene Opening Frame
+                      </p>
+                      <p className="text-[11.5px] text-slate-400">
+                        {activeScene.sceneImageApproved
+                          ? 'Approved for Veo animation'
+                          : activeScene.sceneImageBase64
+                            ? 'Review this image and approve it before generating video'
+                            : 'Generate the opening frame using the Maya presenter reference'}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={generatingImageSceneId === activeScene.id}
+                        onClick={() => handleGenerateSceneImage(activeScene)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 px-3 py-1.5 text-[12px] font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        {generatingImageSceneId === activeScene.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : activeScene.sceneImageBase64 ? (
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        ) : (
+                          <ImageIcon className="h-3.5 w-3.5" />
+                        )}
+                        {generatingImageSceneId === activeScene.id
+                          ? 'Generating...'
+                          : activeScene.sceneImageBase64
+                            ? 'Regenerate Image'
+                            : 'Generate Image'}
+                      </button>
+                      {activeScene.sceneImageBase64 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateScene(activeScene.id, {
+                              sceneImageApproved: !activeScene.sceneImageApproved,
+                            })
+                          }
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors ${
+                            activeScene.sceneImageApproved
+                              ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                              : 'bg-blue-600 text-white hover:bg-blue-500'
+                          }`}
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          {activeScene.sceneImageApproved ? 'Approved' : 'Approve Image'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {activeScene.sceneImageBase64 && (
+                    <div className="overflow-hidden rounded-lg border border-slate-800 bg-[#0B0F17] flex items-center justify-center">
+                      <img
+                        src={`data:${activeScene.sceneImageMimeType || 'image/png'};base64,${activeScene.sceneImageBase64}`}
+                        alt={`Scene ${activeIndex + 1} opening frame`}
+                        className="max-h-[340px] w-auto object-contain"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="rounded-xl border border-slate-800/80 bg-[#0F1522] p-5 space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="sm:col-span-2">
@@ -394,7 +543,23 @@ export function StoryboardView({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-[12px] font-medium text-slate-400 mb-1">Visual Mode</label>
+                    <select
+                      value={activeScene.visualMode || 'motion_graphic'}
+                      onChange={(e) =>
+                        updateScene(activeScene.id, {
+                          visualMode: e.target.value as SceneVisualMode,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-700/80 bg-[#0B0F17] px-3 py-2 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+                    >
+                      <option value="ai_3d_video">AI 3D Video (Veo)</option>
+                      <option value="motion_graphic">Motion Graphic (Drawn)</option>
+                      <option value="code_overlay">Code Overlay (Drawn)</option>
+                    </select>
+                  </div>
                   <div>
                     <label className="block text-[12px] font-medium text-slate-400 mb-1">Visual Type</label>
                     <select
@@ -428,6 +593,29 @@ export function StoryboardView({
                     </select>
                   </div>
                 </div>
+
+                {activeScene.visualMode === 'ai_3d_video' && (
+                  <div>
+                    <label className="block text-[12px] font-medium text-slate-400 mb-1">
+                      AI Visual Prompt (editing clears approval & old video clip)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={activeScene.videoPrompt || ''}
+                      onChange={(e) =>
+                        updateScene(activeScene.id, {
+                          videoPrompt: e.target.value,
+                          sceneImageApproved: false,
+                          generatedClipBase64: undefined,
+                          generatedClipMimeType: undefined,
+                          generatedClipModel: undefined,
+                          generatedClipAt: undefined,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-700/80 bg-[#0B0F17] px-3 py-2 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-[12px] font-medium text-slate-400 mb-1">

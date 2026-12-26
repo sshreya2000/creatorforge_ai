@@ -6,7 +6,13 @@ import { getProviderRuntimeInfo, SERVER_CONFIG } from '../config';
 import { generateEducationalScript, generateStoryboardFromScript } from '../providers/aiProvider';
 import { synthesizeNarration } from '../providers/ttsProvider';
 import { getTempStorageStats, resolveSafeJobDir } from '../providers/storageProvider';
-import { generatePresenterReferenceImage, getActivePresenter } from '../providers/presenter';
+import {
+  buildCharacterConsistencyPrompt,
+  generatePresenterReferenceImage,
+  getActivePresenter,
+  setPresenterReferenceCache,
+} from '../providers/presenter';
+import { generateSceneImage } from '../providers/sceneImage';
 import { saveClip } from '../providers/clipStore';
 import { generateAi3dVideoClip } from '../providers/videoProvider';
 import {
@@ -173,6 +179,7 @@ const sceneSchema = z.object({
   soundEffects: z.array(z.string().max(120)).max(6).optional(),
   kidFriendlyAnalogy: z.string().max(600).optional(),
   visualMode: z.enum(['ai_3d_video', 'motion_graphic', 'code_overlay']).optional(),
+  sceneImageApproved: z.boolean().optional(),
   generatedClipBase64: z.string().max(45_000_000).optional(),
   generatedClipMimeType: z.string().max(60).optional(),
 });
@@ -276,6 +283,60 @@ router.post('/presenter/reference', rateLimit, async (req, res) => {
   }
 });
 
+// Generate a single scene opening-frame image using the presenter reference
+router.post('/ai/scene-image', rateLimit, async (req, res) => {
+  try {
+    const body = z
+      .object({
+        prompt: z.string().min(5).max(4000),
+        aspectRatio: z.enum(['16:9', '9:16', '1:1']).default('9:16'),
+        useFemalePresenter: z.boolean().default(true),
+        characterConsistency: z.boolean().default(true),
+        referenceImageBase64: z.string().max(15_000_000).optional(),
+        referenceImageMimeType: z.string().max(60).optional(),
+      })
+      .parse(req.body);
+
+    let presenter = getActivePresenter();
+    if (body.referenceImageBase64) {
+      presenter = setPresenterReferenceCache(
+        body.referenceImageBase64,
+        body.referenceImageMimeType || 'image/png'
+      );
+    } else if (body.useFemalePresenter && body.characterConsistency && !presenter.referenceImageBase64) {
+      presenter = await generatePresenterReferenceImage();
+    }
+
+    const scenePrompt = buildCharacterConsistencyPrompt({
+      scenePrompt: body.prompt,
+      useFemalePresenter: body.useFemalePresenter,
+      characterConsistency: body.characterConsistency,
+      presenter,
+    });
+
+    const img = await generateSceneImage({
+      scenePrompt,
+      aspectRatio: body.aspectRatio === '9:16' ? '9:16' : '16:9',
+      characterRefBase64:
+        body.useFemalePresenter && body.characterConsistency
+          ? presenter.referenceImageBase64
+          : undefined,
+      characterRefMimeType: presenter.referenceImageMimeType,
+    });
+
+    res.json({
+      ok: true,
+      data: {
+        imageBase64: img.base64,
+        mimeType: img.mimeType,
+        presenter,
+      },
+    });
+  } catch (err) {
+    handleApiError(res, err);
+  }
+});
+
 // Generate an actual AI 3D animated scene clip (Veo 3.1 on Vertex AI or Gemini Omni 1.2 Flash)
 router.post('/ai/video-clip', rateLimit, async (req, res) => {
   try {
@@ -290,6 +351,8 @@ router.post('/ai/video-clip', rateLimit, async (req, res) => {
         preferredEngine: z.enum(['auto', 'veo', 'omni']).default('auto'),
         referenceImageBase64: z.string().max(15_000_000).optional(),
         referenceImageMimeType: z.string().max(60).optional(),
+        sceneImageBase64: z.string().max(15_000_000).optional(),
+        sceneImageMimeType: z.string().max(60).optional(),
       })
       .parse(req.body);
 

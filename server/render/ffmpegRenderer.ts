@@ -67,18 +67,7 @@ export interface RenderPipelineOutput {
 }
 
 function mapXfadeTransition(t?: string): string {
-  switch (t) {
-    case 'slideleft':
-      return 'smoothleft';
-    case 'slideright':
-      return 'smoothright';
-    case 'wipeleft':
-      return 'circleopen';
-    case 'smoothleft':
-      return 'smoothleft';
-    default:
-      return 'dissolve';
-  }
+  return t === 'fade' ? 'fade' : 'dissolve';
 }
 
 /**
@@ -247,28 +236,15 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
     sceneClips.push(clipPath);
   }
 
-  input.onProgress(70, 'mixing_audio', 'Combining scenes with cinematic transitions and voiceover');
-
-  // Concatenate standalone narration WAVs
-  const audioConcatList = path.join(jobDir, 'audios.txt');
-  fs.writeFileSync(
-    audioConcatList,
-    sceneAudioPaths.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n')
-  );
-  const wavPath = path.join(jobDir, 'narration.wav');
-  await runCommand('ffmpeg', [
-    '-y',
-    '-f', 'concat',
-    '-safe', '0',
-    '-i', audioConcatList,
-    '-c:a', 'pcm_s16le',
-    wavPath,
-  ]);
+  input.onProgress(70, 'mixing_audio', 'Combining scenes with smooth fade transitions and voiceover');
 
   const mergedNoSubPath = path.join(jobDir, 'merged_raw.mp4');
+  const wavPath = path.join(jobDir, 'narration.wav');
+  const audioConcatList = path.join(jobDir, 'audios.txt');
+  let usedXfade = false;
 
   if (useXfade && sceneClips.length > 1) {
-    // Build smooth xfade + acrossfade filtergraph
+    // Build smooth xfade + end-to-end audio filtergraph (voices never overlap)
     const inputArgs: string[] = [];
     for (const clip of sceneClips) inputArgs.push('-i', clip);
 
@@ -309,6 +285,7 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
         '-b:a', '192k',
         mergedNoSubPath,
       ]);
+      usedXfade = true;
     } catch {
       // Safe fallback to direct stream-copy concat if xfade fails on mismatched streams
       const videoConcatList = path.join(jobDir, 'videos.txt');
@@ -338,6 +315,32 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
       '-i', videoConcatList,
       '-c', 'copy',
       mergedNoSubPath,
+    ]);
+  }
+
+  // Export standalone narration WAV matching the exact final timeline
+  if (usedXfade) {
+    await runCommand('ffmpeg', [
+      '-y',
+      '-i', mergedNoSubPath,
+      '-vn',
+      '-ar', '48000',
+      '-ac', '2',
+      '-c:a', 'pcm_s16le',
+      wavPath,
+    ]);
+  } else {
+    fs.writeFileSync(
+      audioConcatList,
+      sceneAudioPaths.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n')
+    );
+    await runCommand('ffmpeg', [
+      '-y',
+      '-f', 'concat',
+      '-safe', '0',
+      '-i', audioConcatList,
+      '-c:a', 'pcm_s16le',
+      wavPath,
     ]);
   }
 
