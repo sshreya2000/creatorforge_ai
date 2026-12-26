@@ -22,6 +22,7 @@ import {
 } from '../services/api';
 import type {
   NarrationVoice,
+  RenderEngine,
   RenderJob,
   StudioSettings,
   VideoProject,
@@ -59,6 +60,13 @@ export function RenderPreviewView({
 }: RenderPreviewViewProps) {
   const [includeSubtitles, setIncludeSubtitles] = useState(settings.burnSubtitlesDefault);
   const [includeMusicBed, setIncludeMusicBed] = useState(settings.ambientMusicDefault);
+  const [renderEngine, setRenderEngine] = useState<RenderEngine>(
+    project?.generationOptions?.renderEngine || 'hybrid-3d-svg'
+  );
+  const [cinematicTransitions, setCinematicTransitions] = useState(
+    project?.generationOptions?.cinematicTransitions ?? true
+  );
+  const [qaEnabled, setQaEnabled] = useState(project?.generationOptions?.qaEnabled ?? true);
   const [generatingVoiceSceneId, setGeneratingVoiceSceneId] = useState<string | null>(null);
   const [generatingAllVoices, setGeneratingAllVoices] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -244,11 +252,15 @@ export function RenderPreviewView({
       const job = await requestStartRender({
         projectId: project.id,
         projectTitle: project.title,
+        topic: project.topic,
         aspectRatio: project.aspectRatio,
         visualStyle: project.visualStyle,
         scenes: project.scenes,
         includeSubtitles,
         includeMusicBed,
+        cinematicTransitions,
+        renderEngine,
+        qaEnabled,
         subtitlePosition: settings.defaultSubtitlePosition,
         subtitleFontScale: settings.defaultSubtitleFontScale,
       });
@@ -545,7 +557,38 @@ export function RenderPreviewView({
                     />
                     Mix subtle ambient music bed
                   </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cinematicTransitions}
+                      onChange={(e) => setCinematicTransitions(e.target.checked)}
+                      className="rounded border-slate-600 bg-[#0B0F17]"
+                    />
+                    Cinematic transitions (xfade)
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={qaEnabled}
+                      onChange={(e) => setQaEnabled(e.target.checked)}
+                      className="rounded border-slate-600 bg-[#0B0F17]"
+                    />
+                    Automated QA inspection (ffprobe)
+                  </label>
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-[12px] text-slate-400 mb-1">Render Engine</label>
+                <select
+                  value={renderEngine}
+                  onChange={(e) => setRenderEngine(e.target.value as RenderEngine)}
+                  className="w-full rounded-lg border border-slate-700/80 bg-[#0B0F17] px-3 py-2 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+                >
+                  <option value="hybrid-3d-svg">Hybrid 3D + Code Overlays (1080p, Recommended)</option>
+                  <option value="ai-3d-video">Full AI 3D Video (Veo 3.1 / Omni, 1080p)</option>
+                  <option value="svg-fast">Fast Preview (720p Motion Graphics)</option>
+                </select>
               </div>
 
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-slate-800/80 pt-4">

@@ -3,7 +3,7 @@ import { ASPECT_DIMENSIONS, SERVER_CONFIG } from '../config';
 import { cleanupJobDirectory, purgeExpiredTempDirs } from '../providers/storageProvider';
 import { renderVideoWithFfmpeg } from './ffmpegRenderer';
 import { estimateRenderCost } from '../../src/lib/cost';
-import type { AspectRatio, RenderJob, StoryboardScene, VisualStyle } from '../../src/types/studio';
+import type { AspectRatio, RenderEngine, RenderJob, StoryboardScene, VisualStyle } from '../../src/types/studio';
 
 const jobs = new Map<string, RenderJob>();
 let activeRenders = 0;
@@ -51,11 +51,16 @@ export function incrementDownloadCount(jobId: string): void {
 export interface CreateRenderJobInput {
   projectId: string;
   projectTitle: string;
+  topic?: string;
   aspectRatio: AspectRatio;
   visualStyle: VisualStyle;
   scenes: StoryboardScene[];
   includeSubtitles: boolean;
   includeMusicBed: boolean;
+  includeSfx?: boolean;
+  cinematicTransitions?: boolean;
+  renderEngine?: RenderEngine;
+  qaEnabled?: boolean;
   subtitlePosition?: 'bottom' | 'center-lower';
   subtitleFontScale?: number;
 }
@@ -102,6 +107,7 @@ export function enqueueRenderJob(input: CreateRenderJobInput): RenderJob {
     retries: 0,
     createdAt: new Date().toISOString(),
     downloadedCount: 0,
+    renderEngine: input.renderEngine || 'hybrid-3d-svg',
   };
 
   jobs.set(jobId, job);
@@ -113,11 +119,16 @@ export function enqueueRenderJob(input: CreateRenderJobInput): RenderJob {
       const result = await renderVideoWithFfmpeg({
         jobId,
         projectTitle: input.projectTitle,
+        topic: input.topic,
         aspectRatio: input.aspectRatio,
         visualStyle: input.visualStyle,
         scenes: input.scenes,
         includeSubtitles: input.includeSubtitles,
         includeMusicBed: input.includeMusicBed,
+        includeSfx: input.includeSfx,
+        cinematicTransitions: input.cinematicTransitions,
+        renderEngine: input.renderEngine,
+        qaEnabled: input.qaEnabled,
         subtitlePosition: input.subtitlePosition,
         subtitleFontScale: input.subtitleFontScale,
         onProgress: (progress, stage, message) => {
@@ -138,6 +149,10 @@ export function enqueueRenderJob(input: CreateRenderJobInput): RenderJob {
         completedJob.outputSizeBytes = result.outputSizeBytes;
         completedJob.totalDurationSec = result.totalDurationSec;
         completedJob.renderDurationSec = result.renderDurationSec;
+        completedJob.width = result.width;
+        completedJob.height = result.height;
+        completedJob.fps = result.fps;
+        completedJob.qaSummary = result.qaSummary;
         completedJob.completedAt = new Date().toISOString();
         completedJob.expiresAt = new Date(Date.now() + SERVER_CONFIG.defaultRenderTtlMs).toISOString();
         completedJob.downloadUrl = `/api/render/jobs/${jobId}/download`;

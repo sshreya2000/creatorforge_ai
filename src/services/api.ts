@@ -3,7 +3,10 @@ import type {
   ContentCategory,
   Difficulty,
   NarrationVoice,
+  PresenterProfile,
+  RenderEngine,
   RenderJob,
+  GenerationQuality,
   StoryboardScene,
   VideoScript,
   VideoType,
@@ -123,11 +126,16 @@ export async function requestPreviewSvg(params: {
 export async function requestStartRender(params: {
   projectId: string;
   projectTitle: string;
+  topic?: string;
   aspectRatio: AspectRatio;
   visualStyle: VisualStyle;
   scenes: StoryboardScene[];
   includeSubtitles: boolean;
   includeMusicBed: boolean;
+  includeSfx?: boolean;
+  cinematicTransitions?: boolean;
+  renderEngine?: RenderEngine;
+  qaEnabled?: boolean;
   subtitlePosition?: 'bottom' | 'center-lower';
   subtitleFontScale?: number;
 }): Promise<RenderJob> {
@@ -137,6 +145,49 @@ export async function requestStartRender(params: {
     body: JSON.stringify(params),
   });
   return parseJsonResponse<RenderJob>(res);
+}
+
+export async function fetchPresenter(): Promise<PresenterProfile> {
+  const res = await fetch('/api/presenter');
+  return parseJsonResponse<PresenterProfile>(res);
+}
+
+export async function requestGeneratePresenterRef(params?: {
+  forceRegenerate?: boolean;
+  customAppearanceNote?: string;
+}): Promise<PresenterProfile> {
+  const res = await fetch('/api/presenter/reference', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params || {}),
+  });
+  return parseJsonResponse<PresenterProfile>(res);
+}
+
+export async function requestGenerateAi3dClip(params: {
+  prompt: string;
+  aspectRatio: AspectRatio;
+  durationSec?: number;
+  quality?: GenerationQuality;
+  useFemalePresenter?: boolean;
+  characterConsistency?: boolean;
+  preferredEngine?: 'auto' | 'veo' | 'omni';
+  referenceImageBase64?: string;
+  referenceImageMimeType?: string;
+}): Promise<{
+  videoBase64: string;
+  mimeType: string;
+  modelUsed: string;
+  providerUsed: 'veo-vertex-ai' | 'gemini-omni';
+  durationSec: number;
+  promptUsed: string;
+}> {
+  const res = await fetch('/api/ai/video-clip', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  return parseJsonResponse(res);
 }
 
 export async function fetchRenderJobs(): Promise<RenderJob[]> {

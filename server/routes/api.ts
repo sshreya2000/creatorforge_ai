@@ -6,6 +6,8 @@ import { getProviderRuntimeInfo, SERVER_CONFIG } from '../config';
 import { generateEducationalScript, generateStoryboardFromScript } from '../providers/aiProvider';
 import { synthesizeNarration } from '../providers/ttsProvider';
 import { getTempStorageStats, resolveSafeJobDir } from '../providers/storageProvider';
+import { generatePresenterReferenceImage, getActivePresenter } from '../providers/presenter';
+import { generateAi3dVideoClip } from '../providers/videoProvider';
 import {
   deleteRenderJob,
   enqueueRenderJob,
@@ -162,11 +164,22 @@ const sceneSchema = z.object({
     .optional(),
   audioBase64: z.string().max(12_000_000).optional(),
   audioMimeType: z.string().max(60).optional(),
+  videoPrompt: z.string().max(4000).optional(),
+  cameraMovement: z.string().max(500).optional(),
+  environmentDescription: z.string().max(1000).optional(),
+  characterAction: z.string().max(600).optional(),
+  transitionToNext: z.string().max(400).optional(),
+  soundEffects: z.array(z.string().max(120)).max(6).optional(),
+  kidFriendlyAnalogy: z.string().max(600).optional(),
+  visualMode: z.enum(['ai_3d_video', 'motion_graphic', 'code_overlay']).optional(),
+  generatedClipBase64: z.string().max(45_000_000).optional(),
+  generatedClipMimeType: z.string().max(60).optional(),
 });
 
 const renderRequestSchema = z.object({
   projectId: z.string().min(1).max(120),
   projectTitle: z.string().min(1).max(180),
+  topic: z.string().max(1200).optional(),
   aspectRatio: z.enum(['16:9', '9:16', '1:1']),
   visualStyle: z.enum([
     'Modern Technical Explainer',
@@ -177,6 +190,10 @@ const renderRequestSchema = z.object({
   scenes: z.array(sceneSchema).min(1).max(12),
   includeSubtitles: z.boolean().default(true),
   includeMusicBed: z.boolean().default(true),
+  includeSfx: z.boolean().optional(),
+  cinematicTransitions: z.boolean().optional(),
+  renderEngine: z.enum(['ai-3d-video', 'hybrid-3d-svg', 'svg-fast']).optional(),
+  qaEnabled: z.boolean().optional(),
   subtitlePosition: z.enum(['bottom', 'center-lower']).optional(),
   subtitleFontScale: z.number().min(0.75).max(1.4).optional(),
 });
@@ -233,6 +250,50 @@ router.post('/tts/generate', rateLimit, async (req, res) => {
     const input = ttsRequestSchema.parse(req.body);
     const result = await synthesizeNarration(input);
     res.json({ ok: true, data: result });
+  } catch (err) {
+    handleApiError(res, err);
+  }
+});
+
+// Permanent 3D Female Presenter ("Maya") profile & reference image
+router.get('/presenter', (_req, res) => {
+  res.json({ ok: true, data: getActivePresenter() });
+});
+
+router.post('/presenter/reference', rateLimit, async (req, res) => {
+  try {
+    const body = z
+      .object({
+        forceRegenerate: z.boolean().optional(),
+        customAppearanceNote: z.string().max(500).optional(),
+      })
+      .parse(req.body || {});
+    const presenter = await generatePresenterReferenceImage(body);
+    res.json({ ok: true, data: presenter });
+  } catch (err) {
+    handleApiError(res, err);
+  }
+});
+
+// Generate an actual AI 3D animated scene clip (Veo 3.1 on Vertex AI or Gemini Omni 1.2 Flash)
+router.post('/ai/video-clip', rateLimit, async (req, res) => {
+  try {
+    const body = z
+      .object({
+        prompt: z.string().min(10).max(4000),
+        aspectRatio: z.enum(['16:9', '9:16', '1:1']).default('9:16'),
+        durationSec: z.number().min(4).max(8).optional(),
+        quality: z.enum(['draft', 'standard', 'premium']).default('premium'),
+        useFemalePresenter: z.boolean().default(true),
+        characterConsistency: z.boolean().default(true),
+        preferredEngine: z.enum(['auto', 'veo', 'omni']).default('auto'),
+        referenceImageBase64: z.string().max(15_000_000).optional(),
+        referenceImageMimeType: z.string().max(60).optional(),
+      })
+      .parse(req.body);
+
+    const clip = await generateAi3dVideoClip(body);
+    res.json({ ok: true, data: clip });
   } catch (err) {
     handleApiError(res, err);
   }

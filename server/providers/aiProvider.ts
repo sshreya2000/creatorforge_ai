@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
-import { SERVER_CONFIG } from '../config';
+import { SERVER_CONFIG, resolveVertexLocation } from '../config';
 import type {
   ContentCategory,
   Difficulty,
@@ -11,16 +11,6 @@ import type {
 
 // Module-scope shared client respecting Vertex AI primary on GCP & server-side GEMINI_API_KEY in preview
 let sharedAiClient: GoogleGenAI | null = null;
-
-function resolveVertexLocation(region: string): string {
-  const normalized = region.trim().toLowerCase();
-  if (normalized === 'global' || normalized === 'us' || normalized === 'eu') {
-    return normalized;
-  }
-  if (normalized.startsWith('us-')) return 'us';
-  if (normalized.startsWith('europe-')) return 'eu';
-  return 'global';
-}
 
 function getAiClient(): { client: GoogleGenAI; provider: 'vertex-ai' | 'gemini-api' } {
   if (SERVER_CONFIG.useVertexAi) {
@@ -119,9 +109,19 @@ export async function generateEducationalScript(
     improve: 'Upgrade technical accuracy, replace vague phrasing with concrete engineering terminology, and strengthen the opening hook.',
   };
 
-  const systemInstruction = `You are a principal software architect and technical educator scripting faceless educational videos for YouTube and Instagram.
-Prioritize crystal-clear engineering accuracy, crisp spoken English (natural for text-to-speech), and programmatic visual cues (architecture diagrams, code walkthroughs, flowcharts, comparisons).
-Never invent benchmark numbers or claim unverified code was executed in production.
+  const systemInstruction = `You are a world-class educational storytelling director and principal software architect scripting cinematic 3D-animated videos for YouTube and Instagram.
+GOLDEN RULE: Even a 6-year-old should immediately understand the concept from the visual analogy, while an experienced software engineer still finds every technical detail 100% accurate.
+Follow this 9-step storytelling arc:
+1. Hook (visually intriguing question)
+2. Introduction
+3. Real-world analogy (boxes, paths, recipes, mailboxes, etc.)
+4. 3D Visualization
+5. Technical explanation (introduce terms gently and explain immediately)
+6. Practical example / readable code
+7. Internal working (what happens behind the scenes in memory/CPU)
+8. Recap
+9. Memorable closing visual or question
+Prioritize crystal-clear spoken English for a friendly female presenter ("Maya"). Never invent benchmark numbers.
 Target duration: ~${input.targetDurationSec} seconds (~${targetWords} spoken words).
 Language: ${input.language}.`;
 
@@ -253,6 +253,14 @@ const storyboardResponseSchema = z.object({
         animationInstructions: z.string().min(4),
         transition: z.enum(['fade', 'slideleft', 'slideright', 'wipeleft', 'smoothleft']).default('fade'),
         highlightKeywords: z.array(z.string()).max(8),
+        videoPrompt: z.string().optional(),
+        cameraMovement: z.string().optional(),
+        environmentDescription: z.string().optional(),
+        characterAction: z.string().optional(),
+        transitionToNext: z.string().optional(),
+        soundEffects: z.array(z.string()).max(5).optional(),
+        kidFriendlyAnalogy: z.string().optional(),
+        visualMode: z.enum(['ai_3d_video', 'motion_graphic', 'code_overlay']).optional(),
         codeBlock: z
           .object({
             language: z.string(),
@@ -337,17 +345,21 @@ export async function generateStoryboardFromScript(
   const { client, provider } = getAiClient();
   const desiredCount = Math.min(8, Math.max(4, input.targetSceneCount ?? 5));
 
-  const systemInstruction = `You are a technical video director converting an approved educational script into a structured JSON storyboard for a programmatic SVG/FFmpeg renderer.
+  const systemInstruction = `You are a cinematic 3D Creative Director converting an educational script into a visual-first storyboard for BOTH Vertex AI Veo 3.1 / Gemini Omni 3D video generation AND high-res code/motion overlays.
 Rules:
 1. Create ${desiredCount} high-impact scenes covering the entire script chronologically.
 2. Start with 'title_intro' and end with 'conclusion'.
-3. Include rich structured visual payloads so every scene renders real technical graphics:
-   - For 'architecture_diagram', 'flowchart', or 'database_interaction': include 'diagram' with 3 to 5 nodes (col 0..3, row 0..2) and directed 'edges'.
-   - For 'code_walkthrough': include 'codeBlock' with realistic, concise Java / Spring Boot / SQL / YAML / Python code (8-16 lines max, readable on video!), highlightLines (1-based), and short annotations.
-   - For 'comparison': include 'comparison' with leftTitle, leftPoints (3-4 crisp lines), rightTitle, rightPoints (3-4 crisp lines).
-   - For 'api_request_response': include 'apiExample' with method, endpoint, statusCode, requestBody, responseBody.
-   - For 'step_by_step': include 'steps' with 3-4 numbered steps.
-4. Keep 'narrationText' crisp and natural for TTS voiceover.`;
+3. NEVER design flat PowerPoint slides! For EVERY scene, provide:
+   - 'videoPrompt': Detailed cinematic 3D CGI prompt featuring our female presenter Maya interacting physically with glowing 3D educational props (glass boxes, holographic code blocks, miniature computer-memory worlds), PBR materials, volumetric lighting, soft shadows, depth of field.
+   - 'cameraMovement': Specific shot direction (e.g. 'smooth dolly push-in into glowing storage box', 'orbit 180 degrees around floating Java memory towers').
+   - 'environmentDescription': Rich 3D setting description.
+   - 'characterAction': What Maya physically does with her hands/props.
+   - 'transitionToNext': Cinematic transition (e.g. 'zoom into box transforming into memory city', 'light sweep match cut').
+   - 'soundEffects': 1-3 subtle SFX cues (e.g. 'soft chime', 'glass click', 'whoosh').
+   - 'kidFriendlyAnalogy': Simple 1-sentence analogy a 6-year-old instantly gets.
+   - 'visualMode': 'ai_3d_video' for storytelling/analogies, 'code_overlay' for exact syntax breakdowns.
+4. Also include structured visual payloads ('diagram', 'codeBlock', 'comparison', 'apiExample', 'steps') so fallback/hybrid code overlays render crisp, accurate technical graphics.
+5. Keep 'narrationText' warm, conversational, and natural for female TTS voiceover.`;
 
   const prompt = `Title: ${input.title}
 Topic: ${input.topic}
@@ -377,6 +389,14 @@ Output strictly valid JSON matching { "scenes": [...] }.`;
             animationInstructions: { type: 'string' },
             transition: { type: 'string', enum: ['fade', 'slideleft', 'slideright', 'wipeleft', 'smoothleft'] },
             highlightKeywords: { type: 'array', items: { type: 'string' } },
+            videoPrompt: { type: 'string' },
+            cameraMovement: { type: 'string' },
+            environmentDescription: { type: 'string' },
+            characterAction: { type: 'string' },
+            transitionToNext: { type: 'string' },
+            soundEffects: { type: 'array', items: { type: 'string' } },
+            kidFriendlyAnalogy: { type: 'string' },
+            visualMode: { type: 'string', enum: ['ai_3d_video', 'motion_graphic', 'code_overlay'] },
             codeBlock: {
               type: 'object',
               properties: {

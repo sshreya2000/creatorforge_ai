@@ -18,6 +18,56 @@ export type VisualStyle =
 
 export type NarrationVoice = 'Kore' | 'Zephyr' | 'Aoede' | 'Leda' | 'Sulafat';
 
+export type RenderEngine = 'ai-3d-video' | 'hybrid-3d-svg' | 'svg-fast';
+
+export type GenerationQuality = 'draft' | 'standard' | 'premium';
+
+export type SceneVisualMode = 'ai_3d_video' | 'motion_graphic' | 'code_overlay';
+
+export interface PresenterProfile {
+  id: string;
+  name: string;
+  role: string;
+  appearancePrompt: string;
+  clothingPrompt: string;
+  personalityPrompt: string;
+  voice: NarrationVoice;
+  referenceImageBase64?: string;
+  referenceImageMimeType?: string;
+  generatedAt?: string;
+}
+
+export interface SceneQaReport {
+  score: number; // 0..100
+  passed: boolean;
+  issues: string[];
+  recommendations: string[];
+  checkedBy: string;
+  checkedAt: string;
+  technicalChecks: {
+    hasVideo: boolean;
+    hasAudio: boolean;
+    durationSec: number;
+    width?: number;
+    height?: number;
+    fps?: number;
+    blackFrameRatio?: number;
+  };
+}
+
+export interface VideoGenerationOptions {
+  renderEngine: RenderEngine;
+  generationQuality: GenerationQuality;
+  useFemalePresenter: boolean;
+  characterConsistency: boolean;
+  cinematicTransitions: boolean;
+  includeSfx: boolean;
+  qaEnabled: boolean;
+  maxQaRetries: number;
+  candidatesPerScene: number;
+  visualComplexity: 'standard' | 'high' | 'cinematic';
+}
+
 export type ProjectStatus =
   | 'Draft'
   | 'Script Ready'
@@ -116,6 +166,21 @@ export interface StoryboardScene {
   audioMimeType?: string;
   audioVoice?: NarrationVoice;
   audioGeneratedAt?: string;
+  // Cinematic 3D AI video direction fields
+  videoPrompt?: string;
+  cameraMovement?: string;
+  environmentDescription?: string;
+  characterAction?: string;
+  transitionToNext?: string;
+  soundEffects?: string[];
+  kidFriendlyAnalogy?: string;
+  visualMode?: SceneVisualMode;
+  // Ephemeral generated AI 3D video clip
+  generatedClipBase64?: string;
+  generatedClipMimeType?: string;
+  generatedClipModel?: string;
+  generatedClipAt?: string;
+  qaReport?: SceneQaReport;
 }
 
 export interface ScriptSection {
@@ -177,6 +242,8 @@ export interface RenderJob {
   expiresAt?: string;
   downloadUrl?: string;
   downloadedCount: number;
+  renderEngine?: RenderEngine;
+  qaSummary?: SceneQaReport;
 }
 
 export interface UsageRecord {
@@ -236,6 +303,8 @@ export interface VideoProject {
   lastRenderJobId?: string;
   lastExportAt?: string;
   exportCount: number;
+  presenter?: PresenterProfile;
+  generationOptions?: VideoGenerationOptions;
 }
 
 export type ActiveNavSection =

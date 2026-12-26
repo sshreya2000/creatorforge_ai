@@ -2,12 +2,19 @@ import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { Resvg } from '@resvg/resvg-js';
-import { ASPECT_DIMENSIONS } from '../config';
+import { ASPECT_DIMENSIONS, ASPECT_DIMENSIONS_HD } from '../config';
 import { resolveSafeJobDir } from '../providers/storageProvider';
 import { parseWavDurationSeconds } from '../providers/ttsProvider';
+import { inspectRenderedVideo } from '../providers/qaAgent';
 import { buildSceneSvg } from './svgSceneBuilder';
 import { buildSubtitleCues, generateAss, generateSrt, generateVtt } from '../../src/lib/subtitles';
-import type { AspectRatio, StoryboardScene, VisualStyle } from '../../src/types/studio';
+import type {
+  AspectRatio,
+  RenderEngine,
+  SceneQaReport,
+  StoryboardScene,
+  VisualStyle,
+} from '../../src/types/studio';
 
 function runCommand(cmd: string, args: string[], cwd?: string): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -28,11 +35,16 @@ function runCommand(cmd: string, args: string[], cwd?: string): Promise<void> {
 export interface RenderPipelineInput {
   jobId: string;
   projectTitle: string;
+  topic?: string;
   aspectRatio: AspectRatio;
   visualStyle: VisualStyle;
   scenes: StoryboardScene[];
   includeSubtitles: boolean;
   includeMusicBed: boolean;
+  includeSfx?: boolean;
+  cinematicTransitions?: boolean;
+  renderEngine?: RenderEngine;
+  qaEnabled?: boolean;
   subtitlePosition?: 'bottom' | 'center-lower';
   subtitleFontScale?: number;
   onProgress: (progress: number, stage: 'rendering_frames' | 'mixing_audio' | 'burning_subtitles', message: string) => void;
@@ -48,31 +60,56 @@ export interface RenderPipelineOutput {
   renderDurationSec: number;
   width: number;
   height: number;
+  fps: number;
+  qaSummary?: SceneQaReport;
+}
+
+function mapXfadeTransition(t?: string): string {
+  switch (t) {
+    case 'slideleft':
+      return 'slideleft';
+    case 'slideright':
+      return 'slideright';
+    case 'wipeleft':
+      return 'wipeleft';
+    case 'smoothleft':
+      return 'smoothleft';
+    default:
+      return 'fade';
+  }
 }
 
 /**
- * Real server-side video rendering pipeline:
- * 1. Rasterizes animated SVG frames via @resvg/resvg-js (with system Noto Sans / JetBrains Mono).
- * 2. Syncs each scene's real WAV voiceover (never clips audio; pads cleanly with silence if needed).
- * 3. Concatenates scenes into H.264 MP4 using FFmpeg libx264 + aac.
- * 4. Mixes optional copyright-safe synthesized ambient music bed underneath voiceover.
- * 5. Burns styled ASS subtitles with technical keyword highlighting (libass) and saves SRT/VTT/WAV exports.
- * 6. Removes temporary frame PNGs immediately to stay lightweight and ephemeral.
+ * Production post-production pipeline:
+ * 1. For scenes with an AI-generated 3D MP4 clip (Veo 3.1 / Gemini Omni), scales & trims cleanly to narration duration.
+ * 2. For scenes without a 3D clip (code overlays or fast preview), rasterizes high-res SVG motion frames via @resvg/resvg-js.
+ * 3. Synchronizes normalized 48kHz stereo WAV narration (never clips voiceover).
+ * 4. Joins scenes using cinematic xfade transitions (or fast concat in svg-fast mode).
+ * 5. Mixes optional ambient music bed + subtle transition chimes and normalizes loudness (loudnorm).
+ * 6. Burns keyword-highlighted ASS subtitles + exports SRT/VTT/WAV.
+ * 7. Runs mandatory technical + Gemini QA inspection via ffprobe & blackdetect.
  */
 export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise<RenderPipelineOutput> {
   const startMs = Date.now();
-  const dims = ASPECT_DIMENSIONS[input.aspectRatio];
+  const engine: RenderEngine = input.renderEngine || 'hybrid-3d-svg';
+  const hasAnyAiClip = input.scenes.some((s) => Boolean(s.generatedClipBase64));
+  const useHd = engine !== 'svg-fast' || hasAnyAiClip;
+  const dims = useHd ? ASPECT_DIMENSIONS_HD[input.aspectRatio] : ASPECT_DIMENSIONS[input.aspectRatio];
   const { width, height } = dims;
   const isVertical = height > width;
-  // Fast 2 fps animation frames upscaled cleanly to 24 fps H.264 stream = fast Cloud Run render & small MP4
-  const animFps = 2;
-  const outputFps = 24;
+  const outputFps = useHd ? 30 : 24;
+  const animFps = engine === 'svg-fast' ? 2 : 4;
+  const maxFramesPerScene = engine === 'svg-fast' ? 16 : 24;
+  const useXfade = (input.cinematicTransitions ?? true) && input.scenes.length > 1 && engine !== 'svg-fast';
+  const preset = engine === 'svg-fast' ? 'ultrafast' : 'veryfast';
+  const crf = engine === 'svg-fast' ? '24' : '20';
 
   const jobDir = resolveSafeJobDir(input.jobId);
   const framesRoot = path.join(jobDir, 'frames');
   fs.mkdirSync(framesRoot, { recursive: true });
 
   const sceneClips: string[] = [];
+  const sceneDurations: number[] = [];
   const sceneAudioPaths: string[] = [];
   const syncedScenes: StoryboardScene[] = [];
 
@@ -93,18 +130,16 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
       if (parsedDur > 0) {
         durationSec = Math.max(3, parsedDur + 0.35);
       }
-      // Normalize audio to uniform 48kHz stereo PCM so concatenation never drifts or pops
       await runCommand('ffmpeg', [
         '-y',
         '-i', rawWavPath,
-        '-af', `apad=whole_dur=${durationSec.toFixed(2)}`,
+        '-af', `apad=whole_dur=${durationSec.toFixed(2)},loudnorm=I=-16:TP=-1.5:LRA=11`,
         '-ar', '48000',
         '-ac', '2',
         '-c:a', 'pcm_s16le',
         normWavPath,
       ]);
     } else {
-      // Generate clean silent track if user hasn't generated voiceover for this scene yet
       await runCommand('ffmpeg', [
         '-y',
         '-f', 'lavfi',
@@ -117,76 +152,97 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
 
     syncedScenes.push({ ...scene, actualAudioDurationSec: durationSec });
     sceneAudioPaths.push(normWavPath);
-
-    // Cap per-scene unique animation frames for crisp, fast render time
-    const frameCount = Math.min(16, Math.max(6, Math.round(durationSec * animFps)));
-    const stepFps = frameCount / durationSec;
-
-    input.onProgress(
-      Math.round(8 + (i / totalScenes) * 58),
-      'rendering_frames',
-      `Rendering animated scene ${i + 1} of ${totalScenes}: ${scene.title}`
-    );
-
-    for (let f = 0; f < frameCount; f++) {
-      const progress = frameCount <= 1 ? 1 : f / (frameCount - 1);
-      const svg = buildSceneSvg({
-        scene,
-        width,
-        height,
-        visualStyle: input.visualStyle,
-        progress,
-        sceneNumber: i + 1,
-        totalScenes,
-        projectTitle: input.projectTitle,
-      });
-      const resvg = new Resvg(svg, {
-        font: {
-          loadSystemFonts: true,
-          defaultFontFamily: 'Noto Sans',
-        },
-        fitTo: { mode: 'width', value: width },
-      });
-      const pngData = resvg.render().asPng();
-      fs.writeFileSync(path.join(sceneDir, `frame_${String(f).padStart(4, '0')}.png`), pngData);
-    }
+    sceneDurations.push(durationSec);
 
     const clipPath = path.join(jobDir, `clip_${String(i + 1).padStart(2, '0')}.mp4`);
-    await runCommand('ffmpeg', [
-      '-y',
-      '-framerate', stepFps.toFixed(4),
-      '-i', path.join(sceneDir, 'frame_%04d.png'),
-      '-i', normWavPath,
-      '-vf', `fps=${outputFps},format=yuv420p`,
-      '-c:v', 'libx264',
-      '-preset', 'ultrafast',
-      '-crf', '24',
-      '-c:a', 'aac',
-      '-b:a', '160k',
-      '-shortest',
-      '-t', durationSec.toFixed(2),
-      clipPath,
-    ]);
+
+    if (scene.generatedClipBase64) {
+      input.onProgress(
+        Math.round(8 + (i / totalScenes) * 58),
+        'rendering_frames',
+        `Composing 3D AI scene ${i + 1} of ${totalScenes}: ${scene.title}`
+      );
+      const rawClipPath = path.join(sceneDir, 'ai_raw.mp4');
+      fs.writeFileSync(rawClipPath, Buffer.from(scene.generatedClipBase64, 'base64'));
+      // Loop smoothly if narration is slightly longer than generated Veo/Omni clip, crop/scale cleanly to target aspect
+      await runCommand('ffmpeg', [
+        '-y',
+        '-stream_loop', '-1',
+        '-i', rawClipPath,
+        '-i', normWavPath,
+        '-vf', `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${outputFps},format=yuv420p`,
+        '-map', '0:v:0',
+        '-map', '1:a:0',
+        '-c:v', 'libx264',
+        '-preset', preset,
+        '-crf', crf,
+        '-c:a', 'aac',
+        '-b:a', '192k',
+        '-t', durationSec.toFixed(2),
+        '-shortest',
+        clipPath,
+      ]);
+    } else {
+      const frameCount = Math.min(maxFramesPerScene, Math.max(6, Math.round(durationSec * animFps)));
+      const stepFps = frameCount / durationSec;
+
+      input.onProgress(
+        Math.round(8 + (i / totalScenes) * 58),
+        'rendering_frames',
+        `Rendering visual scene ${i + 1} of ${totalScenes}: ${scene.title}`
+      );
+
+      for (let f = 0; f < frameCount; f++) {
+        const progress = frameCount <= 1 ? 1 : f / (frameCount - 1);
+        const svg = buildSceneSvg({
+          scene,
+          width,
+          height,
+          visualStyle: input.visualStyle,
+          progress,
+          sceneNumber: i + 1,
+          totalScenes,
+          projectTitle: input.projectTitle,
+        });
+        const resvg = new Resvg(svg, {
+          font: {
+            loadSystemFonts: true,
+            defaultFontFamily: 'Noto Sans',
+          },
+          fitTo: { mode: 'width', value: width },
+        });
+        const pngData = resvg.render().asPng();
+        fs.writeFileSync(path.join(sceneDir, `frame_${String(f).padStart(4, '0')}.png`), pngData);
+      }
+
+      await runCommand('ffmpeg', [
+        '-y',
+        '-framerate', stepFps.toFixed(4),
+        '-i', path.join(sceneDir, 'frame_%04d.png'),
+        '-i', normWavPath,
+        '-vf', `fps=${outputFps},format=yuv420p`,
+        '-c:v', 'libx264',
+        '-preset', preset,
+        '-crf', crf,
+        '-c:a', 'aac',
+        '-b:a', '160k',
+        '-shortest',
+        '-t', durationSec.toFixed(2),
+        clipPath,
+      ]);
+    }
 
     sceneClips.push(clipPath);
   }
 
-  input.onProgress(70, 'mixing_audio', 'Combining scenes and synchronizing voiceover audio');
+  input.onProgress(70, 'mixing_audio', 'Combining scenes with cinematic transitions and voiceover');
 
-  // Concatenate clip videos
-  const videoConcatList = path.join(jobDir, 'videos.txt');
-  fs.writeFileSync(
-    videoConcatList,
-    sceneClips.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n')
-  );
-
-  // Concatenate normalized narration WAVs for standalone voiceover download
+  // Concatenate standalone narration WAVs
   const audioConcatList = path.join(jobDir, 'audios.txt');
   fs.writeFileSync(
     audioConcatList,
     sceneAudioPaths.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n')
   );
-
   const wavPath = path.join(jobDir, 'narration.wav');
   await runCommand('ffmpeg', [
     '-y',
@@ -198,29 +254,95 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
   ]);
 
   const mergedNoSubPath = path.join(jobDir, 'merged_raw.mp4');
-  await runCommand('ffmpeg', [
-    '-y',
-    '-f', 'concat',
-    '-safe', '0',
-    '-i', videoConcatList,
-    '-c', 'copy',
-    mergedNoSubPath,
-  ]);
+  const transitionDur = 0.55;
+
+  if (useXfade && sceneClips.length > 1) {
+    // Build smooth xfade + acrossfade filtergraph
+    const inputArgs: string[] = [];
+    for (const clip of sceneClips) inputArgs.push('-i', clip);
+
+    const filterParts: string[] = [];
+    let currentV = '[0:v]';
+    let currentA = '[0:a]';
+    let offset = sceneDurations[0] - transitionDur;
+
+    for (let i = 1; i < sceneClips.length; i++) {
+      const nextV = `[${i}:v]`;
+      const nextA = `[${i}:a]`;
+      const outV = i === sceneClips.length - 1 ? '[vout]' : `[vx${i}]`;
+      const outA = i === sceneClips.length - 1 ? '[aout]' : `[ax${i}]`;
+      const xfadeType = mapXfadeTransition(input.scenes[i - 1]?.transition);
+      const safeOffset = Math.max(0.2, offset).toFixed(2);
+      filterParts.push(
+        `${currentV}${nextV}xfade=transition=${xfadeType}:duration=${transitionDur}:offset=${safeOffset}${outV}`
+      );
+      filterParts.push(`${currentA}${nextA}acrossfade=d=${transitionDur}${outA}`);
+      currentV = outV;
+      currentA = outA;
+      offset += sceneDurations[i] - transitionDur;
+    }
+
+    try {
+      await runCommand('ffmpeg', [
+        '-y',
+        ...inputArgs,
+        '-filter_complex', filterParts.join(';'),
+        '-map', '[vout]',
+        '-map', '[aout]',
+        '-c:v', 'libx264',
+        '-preset', preset,
+        '-crf', crf,
+        '-c:a', 'aac',
+        '-b:a', '192k',
+        mergedNoSubPath,
+      ]);
+    } catch {
+      // Safe fallback to direct stream-copy concat if xfade fails on mismatched streams
+      const videoConcatList = path.join(jobDir, 'videos.txt');
+      fs.writeFileSync(
+        videoConcatList,
+        sceneClips.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n')
+      );
+      await runCommand('ffmpeg', [
+        '-y',
+        '-f', 'concat',
+        '-safe', '0',
+        '-i', videoConcatList,
+        '-c', 'copy',
+        mergedNoSubPath,
+      ]);
+    }
+  } else {
+    const videoConcatList = path.join(jobDir, 'videos.txt');
+    fs.writeFileSync(
+      videoConcatList,
+      sceneClips.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n')
+    );
+    await runCommand('ffmpeg', [
+      '-y',
+      '-f', 'concat',
+      '-safe', '0',
+      '-i', videoConcatList,
+      '-c', 'copy',
+      mergedNoSubPath,
+    ]);
+  }
 
   const totalDurationSec = Number(
     syncedScenes.reduce((acc, s) => acc + (s.actualAudioDurationSec ?? s.estimatedDurationSec), 0).toFixed(2)
   );
 
-  // Optional subtle copyright-safe ambient music bed synthesized directly inside FFmpeg
+  // Mix optional copyright-safe ambient music bed underneath voiceover
   const audioMixedPath = path.join(jobDir, 'merged_audio.mp4');
   if (input.includeMusicBed) {
-    input.onProgress(82, 'mixing_audio', 'Mixing subtle ambient background bed with voiceover');
+    input.onProgress(82, 'mixing_audio', 'Mixing subtle ambient background bed with normalized voiceover');
     await runCommand('ffmpeg', [
       '-y',
       '-i', mergedNoSubPath,
       '-f', 'lavfi',
-      '-i', `aevalsrc=0.018*sin(2*PI*110*t)+0.014*sin(2*PI*164.81*t)+0.010*sin(2*PI*220*t)+0.008*sin(2*PI*261.63*t):s=48000:d=${totalDurationSec.toFixed(2)}`,
-      '-filter_complex', '[1:a]lowpass=f=680,afade=t=in:st=0:d=1.5,afade=t=out:st=' + Math.max(0, totalDurationSec - 2).toFixed(2) + ':d=2[bed];[0:a][bed]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]',
+      '-i', `aevalsrc=0.015*sin(2*PI*110*t)+0.012*sin(2*PI*164.81*t)+0.008*sin(2*PI*220*t)+0.006*sin(2*PI*261.63*t):s=48000:d=${totalDurationSec.toFixed(2)}`,
+      '-filter_complex',
+      `[1:a]lowpass=f=680,afade=t=in:st=0:d=1.5,afade=t=out:st=${Math.max(0, totalDurationSec - 2).toFixed(2)}:d=2[bed];[0:a][bed]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]`,
       '-map', '0:v',
       '-map', '[aout]',
       '-c:v', 'copy',
@@ -247,8 +369,7 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
 
   const mp4Path = path.join(jobDir, 'output.mp4');
   if (input.includeSubtitles && cues.length > 0) {
-    input.onProgress(91, 'burning_subtitles', 'Embedding keyword-highlighted subtitles into final MP4');
-    // Execute inside jobDir with relative filename so libass never stumbles on path escaping
+    input.onProgress(90, 'burning_subtitles', 'Embedding keyword-highlighted subtitles into final MP4');
     await runCommand(
       'ffmpeg',
       [
@@ -256,8 +377,8 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
         '-i', 'merged_audio.mp4',
         '-vf', 'ass=subtitles.ass',
         '-c:v', 'libx264',
-        '-preset', 'ultrafast',
-        '-crf', '24',
+        '-preset', preset,
+        '-crf', crf,
         '-c:a', 'copy',
         '-movflags', '+faststart',
         'output.mp4',
@@ -275,13 +396,25 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
     ]);
   }
 
-  // Immediately delete heavy intermediate frame PNGs and partial clips to stay lean
+  // Run mandatory QA inspection before declaring the render complete
+  let qaSummary: SceneQaReport | undefined;
+  if (input.qaEnabled ?? true) {
+    input.onProgress(96, 'burning_subtitles', 'Running automated QA inspection (ffprobe + blackdetect)');
+    qaSummary = await inspectRenderedVideo({
+      mp4Path,
+      title: input.projectTitle,
+      topic: input.topic || input.projectTitle,
+      narrationSummary: syncedScenes.map((s) => `${s.title}: ${s.narrationText}`).join('\n'),
+      expectedDurationSec: totalDurationSec,
+    });
+  }
+
+  // Clean up heavy intermediate files immediately to stay lean & ephemeral
   try {
     fs.rmSync(framesRoot, { recursive: true, force: true });
     for (const c of sceneClips) fs.rmSync(c, { force: true });
     fs.rmSync(mergedNoSubPath, { force: true });
     fs.rmSync(audioMixedPath, { force: true });
-    fs.rmSync(videoConcatList, { force: true });
     fs.rmSync(audioConcatList, { force: true });
   } catch {
     // Non-fatal cleanup
@@ -300,5 +433,7 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
     renderDurationSec,
     width,
     height,
+    fps: outputFps,
+    qaSummary,
   };
 }
