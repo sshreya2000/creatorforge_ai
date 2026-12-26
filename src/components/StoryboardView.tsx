@@ -227,6 +227,7 @@ export function StoryboardView({
             <option value={10}>10 scenes (Recommended)</option>
             <option value={12}>12 scenes (Deep Dive)</option>
             <option value={16}>16 scenes (Full Long-Form)</option>
+            <option value={24}>24 scenes (Very Detailed)</option>
           </select>
           <button
             disabled={generating}

@@ -1,6 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { SERVER_CONFIG, resolveVertexLocation } from '../config';
 import { buildCharacterConsistencyPrompt, getActivePresenter } from './presenter';
+import { generateSceneImage } from './sceneImage';
 import type { AspectRatio, GenerationQuality, PresenterProfile } from '../../src/types/studio';
 
 export interface GenerateVideoClipInput {
@@ -125,6 +126,17 @@ async function generateWithVeo(
     (input.presenter || getActivePresenter()).referenceImageMimeType ||
     'image/png';
 
+  // A fresh image for this scene (same presenter), then animate that image
+  const sceneImage = await generateSceneImage({
+    scenePrompt: promptUsed,
+    aspectRatio: input.aspectRatio === '9:16' ? '9:16' : '16:9',
+    characterRefBase64: refImageB64,
+    characterRefMimeType: refImageMime,
+  });
+  // Veo 3.1 accepts 4, 6 or 8 seconds
+  const wanted = input.durationSec ?? 6;
+  const veoDuration = wanted <= 4 ? 4 : wanted <= 6 ? 6 : 8;
+
   // Build request compatible with @google/genai generateVideos on Vertex AI
   const request: Record<string, unknown> = {
     model,
@@ -132,19 +144,15 @@ async function generateWithVeo(
     config: {
       aspectRatio: input.aspectRatio === '1:1' ? '16:9' : input.aspectRatio,
       numberOfVideos: 1,
-      durationSeconds: Math.max(4, Math.min(8, Math.round(input.durationSec ?? 6))),
+      durationSeconds: veoDuration,
+      generateAudio: false, // narration is added by our own TTS
       ...(SERVER_CONFIG.veoStagingBucketUri
         ? { outputGcsUri: SERVER_CONFIG.veoStagingBucketUri }
         : {}),
     },
   };
 
-  if (refImageB64) {
-    request.image = {
-      imageBytes: refImageB64,
-      mimeType: refImageMime,
-    };
-  }
+  request.image = { imageBytes: sceneImage.base64, mimeType: sceneImage.mimeType };
 
   // Call generateVideos using SDK; handle long-running operation polling
   const modelsApi = ai.models as unknown as {

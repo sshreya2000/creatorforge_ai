@@ -273,6 +273,8 @@ export function RenderPreviewView({
     try {
       for (const sc of project.scenes) {
         if (sc.generatedClipBase64) continue;
+        // Code and diagram scenes stay as sharp drawn graphics
+        if (sc.visualMode && sc.visualMode !== 'ai_3d_video') continue;
         const prompt =
           sc.videoPrompt ||
           `${sc.title}. ${sc.visualDescription}. ${sc.animationInstructions}`;
@@ -280,7 +282,7 @@ export function RenderPreviewView({
           prompt,
           aspectRatio: working.aspectRatio,
           durationSec: Math.min(8, Math.max(4, Math.round(sc.estimatedDurationSec))),
-          quality: 'premium',
+          quality: 'standard',
           useFemalePresenter: true,
           characterConsistency: true,
           referenceImageBase64: working.presenter?.referenceImageBase64,

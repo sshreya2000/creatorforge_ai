@@ -7,6 +7,8 @@ import { resolveSafeJobDir } from '../providers/storageProvider';
 import { parseWavDurationSeconds } from '../providers/ttsProvider';
 import { inspectRenderedVideo } from '../providers/qaAgent';
 import { buildSceneSvg } from './svgSceneBuilder';
+import { writeLabelPngs } from './labelOverlay';
+import { loadClip } from '../providers/clipStore';
 import { buildSubtitleCues, generateAss, generateSrt, generateVtt } from '../../src/lib/subtitles';
 import type {
   AspectRatio,
@@ -98,12 +100,13 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
   const { width, height } = dims;
   const isVertical = height > width;
   const outputFps = useHd ? 30 : 24;
-  const animFps = engine === 'svg-fast' ? 2 : 4;
-  const maxFramesPerScene = engine === 'svg-fast' ? 16 : 24;
+  const animFps = engine === 'svg-fast' ? 2 : 10;
+  const maxFramesPerScene = engine === 'svg-fast' ? 16 : 100;
   const useXfade = (input.cinematicTransitions ?? true) && input.scenes.length > 1 && engine !== 'svg-fast';
   const preset = engine === 'svg-fast' ? 'ultrafast' : 'veryfast';
   const crf = engine === 'svg-fast' ? '24' : '20';
 
+  const transitionDur = 0.5;
   const jobDir = resolveSafeJobDir(input.jobId);
   const framesRoot = path.join(jobDir, 'frames');
   fs.mkdirSync(framesRoot, { recursive: true });
@@ -128,7 +131,8 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
       fs.writeFileSync(rawWavPath, buf);
       const parsedDur = parseWavDurationSeconds(buf);
       if (parsedDur > 0) {
-        durationSec = Math.max(3, parsedDur + 0.35);
+        // Silent tail so the transition never covers speech
+        durationSec = Math.max(3, parsedDur + 0.3 + (useXfade ? transitionDur : 0));
       }
       await runCommand('ffmpeg', [
         '-y',
@@ -150,7 +154,9 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
       ]);
     }
 
-    syncedScenes.push({ ...scene, actualAudioDurationSec: durationSec });
+    // Time this scene occupies in the final video (the overlap belongs to the next scene)
+    const shownSec = useXfade && i < totalScenes - 1 ? durationSec - transitionDur : durationSec;
+    syncedScenes.push({ ...scene, actualAudioDurationSec: shownSec });
     sceneAudioPaths.push(normWavPath);
     sceneDurations.push(durationSec);
 
@@ -163,15 +169,22 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
         `Composing 3D AI scene ${i + 1} of ${totalScenes}: ${scene.title}`
       );
       const rawClipPath = path.join(sceneDir, 'ai_raw.mp4');
-      fs.writeFileSync(rawClipPath, Buffer.from(scene.generatedClipBase64, 'base64'));
-      // Loop smoothly if narration is slightly longer than generated Veo/Omni clip, crop/scale cleanly to target aspect
+      fs.writeFileSync(rawClipPath, loadClip(scene.generatedClipBase64));
+      // If narration is longer than the clip, hold the last frame instead of replaying it
+      const labels = writeLabelPngs(sceneDir, scene.onScreenText || [], width, height);
+      let graph = `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${outputFps},tpad=stop_mode=clone:stop_duration=${durationSec.toFixed(2)}[v0]`;
+      labels.forEach((_, n) => {
+        const start = (0.4 + (n * durationSec * 0.6) / labels.length).toFixed(2);
+        graph += `;[${n + 2}:v]format=rgba,fade=t=in:st=${start}:d=0.4:alpha=1[l${n}];[v${n}][l${n}]overlay=0:0[v${n + 1}]`;
+      });
+      graph += `;[v${labels.length}]format=yuv420p[v]`;
       await runCommand('ffmpeg', [
         '-y',
-        '-stream_loop', '-1',
         '-i', rawClipPath,
         '-i', normWavPath,
-        '-vf', `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${outputFps},format=yuv420p`,
-        '-map', '0:v:0',
+        ...labels.flatMap((p) => ['-loop', '1', '-framerate', String(outputFps), '-t', durationSec.toFixed(2), '-i', p]),
+        '-filter_complex', graph,
+        '-map', '[v]',
         '-map', '1:a:0',
         '-c:v', 'libx264',
         '-preset', preset,
@@ -179,7 +192,6 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
         '-c:a', 'aac',
         '-b:a', '192k',
         '-t', durationSec.toFixed(2),
-        '-shortest',
         clipPath,
       ]);
     } else {
@@ -254,7 +266,6 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
   ]);
 
   const mergedNoSubPath = path.join(jobDir, 'merged_raw.mp4');
-  const transitionDur = 0.85;
 
   if (useXfade && sceneClips.length > 1) {
     // Build smooth xfade + acrossfade filtergraph
@@ -263,24 +274,26 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
 
     const filterParts: string[] = [];
     let currentV = '[0:v]';
-    let currentA = '[0:a]';
     let offset = sceneDurations[0] - transitionDur;
 
     for (let i = 1; i < sceneClips.length; i++) {
       const nextV = `[${i}:v]`;
-      const nextA = `[${i}:a]`;
       const outV = i === sceneClips.length - 1 ? '[vout]' : `[vx${i}]`;
-      const outA = i === sceneClips.length - 1 ? '[aout]' : `[ax${i}]`;
       const xfadeType = mapXfadeTransition(input.scenes[i - 1]?.transition);
       const safeOffset = Math.max(0.2, offset).toFixed(2);
       filterParts.push(
         `${currentV}${nextV}xfade=transition=${xfadeType}:duration=${transitionDur}:offset=${safeOffset}${outV}`
       );
-      filterParts.push(`${currentA}${nextA}acrossfade=d=${transitionDur}${outA}`);
       currentV = outV;
-      currentA = outA;
       offset += sceneDurations[i] - transitionDur;
     }
+
+    // Join voice tracks end to end (no crossfade), so voices never overlap
+    sceneClips.forEach((_, i) => {
+      const trim = i < sceneClips.length - 1 ? `atrim=0:${(sceneDurations[i] - transitionDur).toFixed(3)},` : '';
+      filterParts.push(`[${i}:a]${trim}asetpts=PTS-STARTPTS[a${i}]`);
+    });
+    filterParts.push(`${sceneClips.map((_, i) => `[a${i}]`).join('')}concat=n=${sceneClips.length}:v=0:a=1[aout]`);
 
     try {
       await runCommand('ffmpeg', [

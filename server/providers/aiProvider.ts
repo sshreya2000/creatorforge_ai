@@ -322,7 +322,7 @@ const storyboardResponseSchema = z.object({
       })
     )
     .min(2)
-    .max(20),
+    .max(30),
 });
 
 export interface GenerateStoryboardInput {
@@ -343,7 +343,7 @@ export async function generateStoryboardFromScript(
   providerUsed: 'vertex-ai' | 'gemini-api';
 }> {
   const { client, provider } = getAiClient();
-  const desiredCount = Math.min(16, Math.max(6, input.targetSceneCount ?? 10));
+  const desiredCount = Math.min(24, Math.max(6, input.targetSceneCount ?? 10));
 
   const systemInstruction = `You are a cinematic 3D Creative Director converting an educational script into a visual-first, explanation-rich storyboard for BOTH Vertex AI Veo 3.1 / Gemini Omni 3D video generation AND high-res architecture/block-diagram/code overlays.
 Rules:
@@ -360,7 +360,13 @@ Rules:
    - 'kidFriendlyAnalogy': Simple 1-sentence analogy a 6-year-old instantly gets.
    - 'visualMode': 'ai_3d_video' for storytelling/analogies, 'code_overlay' for exact syntax breakdowns.
 4. Also include structured visual payloads ('diagram', 'codeBlock', 'comparison', 'apiExample', 'steps') so fallback/hybrid code overlays render crisp, accurate technical graphics.
-5. Keep 'narrationText' warm, conversational, and natural for female TTS voiceover.`;
+5. Keep 'narrationText' warm, conversational, and natural for female TTS voiceover.
+THESE RULES OVERRIDE ANY EARLIER ONES:
+- One scene = one small idea. narrationText is at most 18 words (about 7 seconds), in simple English for beginners. Never use a term before explaining it.
+- Visuals build step by step: each scene keeps the same objects and colours as the previous one and adds or changes exactly one thing that the narration is saying.
+- onScreenText: 1 to 3 labels of at most 4 words each, naming what is visible.
+- videoPrompt is required: describe the setting, objects and ONE simple action. Do not ask for any written text, code or labels inside the video.
+- visualMode is 'ai_3d_video' for hooks and analogies. Use 'code_overlay' (with codeBlock) or 'motion_graphic' (with diagram, steps or comparison) wherever exact text must be readable.`;
 
   const prompt = `Title: ${input.title}
 Topic: ${input.topic}
@@ -498,6 +504,8 @@ Output strictly valid JSON matching { "scenes": [...] }.`;
             'animationInstructions',
             'transition',
             'highlightKeywords',
+            'videoPrompt',
+            'visualMode',
           ],
         },
       },

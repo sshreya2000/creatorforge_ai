@@ -7,6 +7,7 @@ import { generateEducationalScript, generateStoryboardFromScript } from '../prov
 import { synthesizeNarration } from '../providers/ttsProvider';
 import { getTempStorageStats, resolveSafeJobDir } from '../providers/storageProvider';
 import { generatePresenterReferenceImage, getActivePresenter } from '../providers/presenter';
+import { saveClip } from '../providers/clipStore';
 import { generateAi3dVideoClip } from '../providers/videoProvider';
 import {
   deleteRenderJob,
@@ -68,7 +69,7 @@ const storyboardRequestSchema = z.object({
   aspectRatio: z.enum(['16:9', '9:16', '1:1']),
   visualStyle: z.string().min(2).max(80),
   scriptText: z.string().min(20).max(15000),
-  targetSceneCount: z.number().min(4).max(16).optional(),
+  targetSceneCount: z.number().min(4).max(24).optional(),
 });
 
 const ttsRequestSchema = z.object({
@@ -187,7 +188,7 @@ const renderRequestSchema = z.object({
     'Code Walkthrough Focus',
     'High-Contrast Editorial',
   ]),
-  scenes: z.array(sceneSchema).min(1).max(20),
+  scenes: z.array(sceneSchema).min(1).max(30),
   includeSubtitles: z.boolean().default(true),
   includeMusicBed: z.boolean().default(true),
   includeSfx: z.boolean().optional(),
@@ -293,7 +294,7 @@ router.post('/ai/video-clip', rateLimit, async (req, res) => {
       .parse(req.body);
 
     const clip = await generateAi3dVideoClip(body);
-    res.json({ ok: true, data: clip });
+    res.json({ ok: true, data: { ...clip, videoBase64: saveClip(clip.videoBase64) } });
   } catch (err) {
     handleApiError(res, err);
   }
