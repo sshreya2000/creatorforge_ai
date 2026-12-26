@@ -73,7 +73,7 @@ const scriptResponseSchema = z.object({
       })
     )
     .min(2)
-    .max(12),
+    .max(20),
   conclusion: z.string().min(10),
   callToAction: z.string().min(5),
   codeSnippetNotes: z.string().optional(),
@@ -322,7 +322,7 @@ const storyboardResponseSchema = z.object({
       })
     )
     .min(2)
-    .max(12),
+    .max(20),
 });
 
 export interface GenerateStoryboardInput {
@@ -343,17 +343,18 @@ export async function generateStoryboardFromScript(
   providerUsed: 'vertex-ai' | 'gemini-api';
 }> {
   const { client, provider } = getAiClient();
-  const desiredCount = Math.min(8, Math.max(4, input.targetSceneCount ?? 5));
+  const desiredCount = Math.min(16, Math.max(6, input.targetSceneCount ?? 10));
 
-  const systemInstruction = `You are a cinematic 3D Creative Director converting an educational script into a visual-first storyboard for BOTH Vertex AI Veo 3.1 / Gemini Omni 3D video generation AND high-res code/motion overlays.
+  const systemInstruction = `You are a cinematic 3D Creative Director converting an educational script into a visual-first, explanation-rich storyboard for BOTH Vertex AI Veo 3.1 / Gemini Omni 3D video generation AND high-res architecture/block-diagram/code overlays.
 Rules:
-1. Create ${desiredCount} high-impact scenes covering the entire script chronologically.
+1. Create ${desiredCount} detailed, explanation-focused scenes covering the entire script chronologically. Do NOT compress complex topics into too few scenes—break each concept, sub-step, block diagram, and code line into its own dedicated visual scene!
 2. Start with 'title_intro' and end with 'conclusion'.
-3. NEVER design flat PowerPoint slides! For EVERY scene, provide:
-   - 'videoPrompt': Detailed cinematic 3D CGI prompt featuring our female presenter Maya interacting physically with glowing 3D educational props (glass boxes, holographic code blocks, miniature computer-memory worlds), PBR materials, volumetric lighting, soft shadows, depth of field.
-   - 'cameraMovement': Specific shot direction (e.g. 'smooth dolly push-in into glowing storage box', 'orbit 180 degrees around floating Java memory towers').
+3. Include plenty of 'architecture_diagram', 'flowchart', 'database_interaction', and 'code_walkthrough' scenes alongside 3D analogy scenes so the viewer sees real system blocks, data flows, and step-by-step code execution.
+4. CRITICAL — NEVER write vague descriptions like "explain Java variables"! For EVERY scene, direct EXACTLY what appears on screen, where each element sits (left/center/right/top/bottom), exact colors, exact labels, and second-by-second motion:
+   - 'videoPrompt': Shot-level cinematic 3D CGI prompt ("SHOT N — Exact On-Screen Framing...") featuring our female presenter Maya interacting physically with glowing 3D props (glass containers, floating holographic code screens, separated code tokens, glowing Stack-to-Heap arrow tethers), PBR materials, volumetric lighting, soft shadows, depth of field.
+   - 'cameraMovement': Specific shot direction (e.g. 'smooth dolly push-in framing Maya left and floating code screen right').
    - 'environmentDescription': Rich 3D setting description.
-   - 'characterAction': What Maya physically does with her hands/props.
+   - 'characterAction': Exact physical action Maya performs with her hands/props.
    - 'transitionToNext': Cinematic transition (e.g. 'zoom into box transforming into memory city', 'light sweep match cut').
    - 'soundEffects': 1-3 subtle SFX cues (e.g. 'soft chime', 'glass click', 'whoosh').
    - 'kidFriendlyAnalogy': Simple 1-sentence analogy a 6-year-old instantly gets.

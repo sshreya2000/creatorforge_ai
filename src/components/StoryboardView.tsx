@@ -64,7 +64,7 @@ export function StoryboardView({
   );
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [targetSceneCount, setTargetSceneCount] = useState(5);
+  const [targetSceneCount, setTargetSceneCount] = useState(10);
 
   useEffect(() => {
     if (project && project.scenes.length > 0 && !project.scenes.some((s) => s.id === selectedSceneId)) {
@@ -222,10 +222,11 @@ export function StoryboardView({
             aria-label="Target scene count"
             className="rounded-lg border border-slate-700/80 bg-[#0F1522] px-2.5 py-2 text-[12.5px] text-slate-200 focus:border-blue-500 focus:outline-none"
           >
-            <option value={4}>4 scenes</option>
-            <option value={5}>5 scenes</option>
             <option value={6}>6 scenes</option>
             <option value={8}>8 scenes</option>
+            <option value={10}>10 scenes (Recommended)</option>
+            <option value={12}>12 scenes (Deep Dive)</option>
+            <option value={16}>16 scenes (Full Long-Form)</option>
           </select>
           <button
             disabled={generating}

@@ -67,15 +67,15 @@ export interface RenderPipelineOutput {
 function mapXfadeTransition(t?: string): string {
   switch (t) {
     case 'slideleft':
-      return 'slideleft';
+      return 'smoothleft';
     case 'slideright':
-      return 'slideright';
+      return 'smoothright';
     case 'wipeleft':
-      return 'wipeleft';
+      return 'circleopen';
     case 'smoothleft':
       return 'smoothleft';
     default:
-      return 'fade';
+      return 'dissolve';
   }
 }
 
@@ -254,7 +254,7 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
   ]);
 
   const mergedNoSubPath = path.join(jobDir, 'merged_raw.mp4');
-  const transitionDur = 0.55;
+  const transitionDur = 0.85;
 
   if (useXfade && sceneClips.length > 1) {
     // Build smooth xfade + acrossfade filtergraph

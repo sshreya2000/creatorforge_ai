@@ -68,7 +68,7 @@ const storyboardRequestSchema = z.object({
   aspectRatio: z.enum(['16:9', '9:16', '1:1']),
   visualStyle: z.string().min(2).max(80),
   scriptText: z.string().min(20).max(15000),
-  targetSceneCount: z.number().min(3).max(8).optional(),
+  targetSceneCount: z.number().min(4).max(16).optional(),
 });
 
 const ttsRequestSchema = z.object({
@@ -187,7 +187,7 @@ const renderRequestSchema = z.object({
     'Code Walkthrough Focus',
     'High-Contrast Editorial',
   ]),
-  scenes: z.array(sceneSchema).min(1).max(12),
+  scenes: z.array(sceneSchema).min(1).max(20),
   includeSubtitles: z.boolean().default(true),
   includeMusicBed: z.boolean().default(true),
   includeSfx: z.boolean().optional(),

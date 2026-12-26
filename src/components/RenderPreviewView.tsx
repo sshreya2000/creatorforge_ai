@@ -16,6 +16,8 @@ import { buildSubtitleCues, generateSrt, generateVtt } from '../lib/subtitles';
 import {
   downloadTextFile,
   requestDeleteRenderJob,
+  requestGenerateAi3dClip,
+  requestGeneratePresenterRef,
   requestStartRender,
   requestSynthesizeNarration,
   triggerFileDownload,
@@ -72,6 +74,9 @@ export function RenderPreviewView({
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [startingRender, setStartingRender] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [generatingPresenter, setGeneratingPresenter] = useState(false);
+  const [generating3dAll, setGenerating3dAll] = useState(false);
+  const [videoGenError, setVideoGenError] = useState<string | null>(null);
 
   // Interactive browser storyboard preview playback state
   const [playingPreview, setPlayingPreview] = useState(false);
@@ -241,6 +246,67 @@ export function RenderPreviewView({
     } catch (err) {
       setGeneratingVoiceSceneId(null);
       setVoiceError(err instanceof Error ? err.message : 'Failed to generate narration audio.');
+    }
+  };
+
+  const handleGeneratePresenter = async () => {
+    setVideoGenError(null);
+    setGeneratingPresenter(true);
+    try {
+      const presenter = await requestGeneratePresenterRef({ forceRegenerate: true });
+      onUpdateProject({
+        ...project,
+        presenter,
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      setVideoGenError(err instanceof Error ? err.message : 'Could not generate 3D presenter reference.');
+    } finally {
+      setGeneratingPresenter(false);
+    }
+  };
+
+  const handleGenerateAll3dClips = async () => {
+    setVideoGenError(null);
+    setGenerating3dAll(true);
+    let working = project;
+    try {
+      for (const sc of project.scenes) {
+        if (sc.generatedClipBase64) continue;
+        const prompt =
+          sc.videoPrompt ||
+          `${sc.title}. ${sc.visualDescription}. ${sc.animationInstructions}`;
+        const clip = await requestGenerateAi3dClip({
+          prompt,
+          aspectRatio: working.aspectRatio,
+          durationSec: Math.min(8, Math.max(4, Math.round(sc.estimatedDurationSec))),
+          quality: 'premium',
+          useFemalePresenter: true,
+          characterConsistency: true,
+          referenceImageBase64: working.presenter?.referenceImageBase64,
+          referenceImageMimeType: working.presenter?.referenceImageMimeType,
+        });
+        working = {
+          ...working,
+          scenes: working.scenes.map((item) =>
+            item.id === sc.id
+              ? {
+                  ...item,
+                  generatedClipBase64: clip.videoBase64,
+                  generatedClipMimeType: clip.mimeType,
+                  generatedClipModel: clip.modelUsed,
+                  generatedClipAt: new Date().toISOString(),
+                }
+              : item
+          ),
+          updatedAt: new Date().toISOString(),
+        };
+        onUpdateProject(working);
+      }
+    } catch (err) {
+      setVideoGenError(err instanceof Error ? err.message : 'AI 3D clip generation failed.');
+    } finally {
+      setGenerating3dAll(false);
     }
   };
 
@@ -590,6 +656,38 @@ export function RenderPreviewView({
                   <option value="svg-fast">Fast Preview (720p Motion Graphics)</option>
                 </select>
               </div>
+
+              {renderEngine !== 'svg-fast' && (
+                <div className="rounded-lg border border-slate-800/80 bg-[#0B0F17]/70 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[12.5px] font-medium text-slate-200">
+                      3D AI Clips ({scenes.filter((s) => Boolean(s.generatedClipBase64)).length}/{scenes.length} ready)
+                      {project.presenter?.referenceImageBase64 ? ' · Maya Reference Locked' : ''}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={generatingPresenter || generating3dAll}
+                        onClick={handleGeneratePresenter}
+                        className="rounded-md border border-slate-700 px-2.5 py-1.5 text-[12px] font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        {generatingPresenter ? 'Generating Maya...' : project.presenter?.referenceImageBase64 ? 'Refresh Maya Ref' : 'Generate Maya 3D Ref'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={generating3dAll || generatingPresenter}
+                        onClick={handleGenerateAll3dClips}
+                        className="rounded-md bg-indigo-600 px-2.5 py-1.5 text-[12px] font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+                      >
+                        {generating3dAll ? 'Generating 3D Clips...' : 'Generate 3D Clips (Veo / Omni)'}
+                      </button>
+                    </div>
+                  </div>
+                  {videoGenError && (
+                    <p className="text-[12px] text-rose-300">{videoGenError}</p>
+                  )}
+                </div>
+              )}
 
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-slate-800/80 pt-4">
                 <p className="text-[12px] text-slate-400">
