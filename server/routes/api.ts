@@ -16,12 +16,19 @@ import { generateSceneImage } from '../providers/sceneImage';
 import { ClipValidationError, saveClip, validateClipsForScenes } from '../providers/clipStore';
 import { generateAi3dVideoClip } from '../providers/videoProvider';
 import {
-  deleteRenderJob,
+  deleteRenderJobAsync,
   enqueueRenderJob,
-  getRenderJob,
-  incrementDownloadCount,
+  getRenderJobAsync,
+  incrementDownloadCountAsync,
   listRenderJobs,
+  listRenderJobsAsync,
 } from '../render/jobQueue';
+import {
+  defaultRenderArtifactStore,
+  type ArtifactFilename,
+  type RenderArtifactBackend,
+} from '../providers/renderArtifactStore';
+import { logRenderEvent } from '../lib/logger';
 import { buildSceneSvg } from '../render/svgSceneBuilder';
 import { buildSubtitleCues, generateSrt, generateVtt } from '../../src/lib/subtitles';
 import type { StoryboardScene, VisualStyle } from '../../src/types/studio';
@@ -436,6 +443,16 @@ router.post('/render/jobs', rateLimit, async (req, res) => {
   try {
     const input = renderRequestSchema.parse(req.body);
     await validateClipsForScenes(input.scenes);
+    const existingJobs = await listRenderJobsAsync();
+    const activeForProject = existingJobs.find(
+      (j) =>
+        j.projectId === input.projectId &&
+        ['queued', 'rendering_frames', 'mixing_audio', 'burning_subtitles'].includes(j.status)
+    );
+    if (activeForProject) {
+      res.status(202).json({ ok: true, data: activeForProject });
+      return;
+    }
     const job = enqueueRenderJob({
       ...input,
       scenes: input.scenes as StoryboardScene[],
@@ -447,55 +464,94 @@ router.post('/render/jobs', rateLimit, async (req, res) => {
 });
 
 // List render jobs
-router.get('/render/jobs', (_req, res) => {
-  res.json({ ok: true, data: listRenderJobs() });
+router.get('/render/jobs', async (_req, res) => {
+  try {
+    const jobs = await listRenderJobsAsync();
+    res.json({ ok: true, data: jobs });
+  } catch (err) {
+    handleApiError(res, err);
+  }
 });
 
 // Get single render job progress
-router.get('/render/jobs/:jobId', (req, res) => {
-  const job = getRenderJob(req.params.jobId);
+router.get('/render/jobs/:jobId', async (req, res) => {
+  try {
+    const job = await getRenderJobAsync(req.params.jobId);
+    if (!job) {
+      res.status(404).json({ ok: false, error: 'Render job not found or expired.' });
+      return;
+    }
+    res.json({ ok: true, data: job });
+  } catch (err) {
+    handleApiError(res, err);
+  }
+});
+
+export async function streamSafeArtifact(
+  req: express.Request,
+  res: express.Response,
+  filename: ArtifactFilename,
+  contentType: string,
+  downloadNameSuffix: string,
+  store: RenderArtifactBackend = defaultRenderArtifactStore
+) {
+  const jobId = req.params.jobId;
+  const isDownload = req.query.dl === '1';
+  logRenderEvent('INFO', 'download.request', {
+    jobId,
+    filename,
+    method: req.method,
+    isDownload,
+    range: req.headers.range || null,
+  });
+
+  const job = await getRenderJobAsync(jobId, store);
   if (!job) {
+    logRenderEvent('WARNING', 'download.response', { jobId, filename, status: 404, reason: 'job_not_found' });
     res.status(404).json({ ok: false, error: 'Render job not found or expired.' });
     return;
   }
-  res.json({ ok: true, data: job });
-});
-
-function streamSafeArtifact(
-  req: express.Request,
-  res: express.Response,
-  filename: 'output.mp4' | 'narration.wav' | 'subtitles.srt' | 'subtitles.vtt',
-  contentType: string,
-  downloadNameSuffix: string
-) {
-  const jobId = req.params.jobId;
-  const job = getRenderJob(jobId);
-  if (!job || job.status !== 'completed') {
-    res.status(404).json({ ok: false, error: 'Rendered file is not ready or has been cleaned up.' });
+  if (job.status === 'expired' || (job.expiresAt && Date.now() > Date.parse(job.expiresAt))) {
+    logRenderEvent('WARNING', 'download.response', { jobId, filename, status: 410, reason: 'expired' });
+    res.status(410).json({ ok: false, error: 'Rendered file has expired and was removed.' });
     return;
   }
-  let dir: string;
-  try {
-    dir = resolveSafeJobDir(jobId);
-  } catch {
-    res.status(400).json({ ok: false, error: 'Invalid job identifier.' });
-    return;
-  }
-  const filePath = path.resolve(dir, filename);
-  if (!filePath.startsWith(dir + path.sep) || !fs.existsSync(filePath)) {
-    res.status(404).json({ ok: false, error: 'Temporary file no longer exists on server.' });
+  if (job.status !== 'completed') {
+    logRenderEvent('WARNING', 'download.response', { jobId, filename, status: 404, reason: `status_${job.status}` });
+    res.status(404).json({ ok: false, error: `Rendered file is not ready (status: ${job.status}).` });
     return;
   }
 
-  const safeTitle = job.projectTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'creatorforge-video';
-  const stat = fs.statSync(filePath);
+  const meta = await store.statArtifact(jobId, filename);
+  if (!meta) {
+    logRenderEvent('ERROR', 'download.response', { jobId, filename, status: 404, reason: 'artifact_missing' });
+    res.status(404).json({ ok: false, error: 'Temporary file no longer exists in storage.' });
+    return;
+  }
+
+  const safeTitle =
+    job.projectTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 50) || 'creatorforge-video';
+
   res.setHeader('Content-Type', contentType);
   res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Cache-Control', 'no-store');
 
-  const isDownload = req.query.dl === '1';
   if (isDownload) {
     res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.${downloadNameSuffix}"`);
-    if (filename === 'output.mp4') incrementDownloadCount(jobId);
+    if (filename === 'output.mp4' && req.method !== 'HEAD') {
+      await incrementDownloadCountAsync(jobId, store);
+    }
+  }
+
+  if (req.method === 'HEAD') {
+    res.setHeader('Content-Length', String(meta.sizeBytes));
+    logRenderEvent('INFO', 'download.response', { jobId, filename, status: 200, head: true, sizeBytes: meta.sizeBytes });
+    res.status(200).end();
+    return;
   }
 
   // Support HTTP range requests for smooth video seeking in preview player
@@ -503,48 +559,56 @@ function streamSafeArtifact(
   if (range && !isDownload) {
     const parts = range.replace(/bytes=/, '').split('-');
     const start = parseInt(parts[0], 10);
-    const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
-    if (Number.isNaN(start) || start >= stat.size || end >= stat.size || start > end) {
-      res.status(416).setHeader('Content-Range', `bytes */${stat.size}`).end();
+    const end = parts[1] ? parseInt(parts[1], 10) : meta.sizeBytes - 1;
+    if (Number.isNaN(start) || start >= meta.sizeBytes || end >= meta.sizeBytes || start > end) {
+      res.status(416).setHeader('Content-Range', `bytes */${meta.sizeBytes}`).end();
       return;
     }
     res.status(206);
-    res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${meta.sizeBytes}`);
     res.setHeader('Content-Length', String(end - start + 1));
-    fs.createReadStream(filePath, { start, end }).pipe(res);
+    const stream = await store.openArtifactStream(jobId, filename, { start, end });
+    logRenderEvent('INFO', 'download.response', { jobId, filename, status: 206, start, end });
+    stream.pipe(res);
     return;
   }
 
-  res.setHeader('Content-Length', String(stat.size));
-  fs.createReadStream(filePath).pipe(res);
+  res.setHeader('Content-Length', String(meta.sizeBytes));
+  const stream = await store.openArtifactStream(jobId, filename);
+  logRenderEvent('INFO', 'download.response', { jobId, filename, status: 200, sizeBytes: meta.sizeBytes });
+  stream.pipe(res);
 }
 
 // Stream or download rendered MP4 (with voiceover + subtitles)
 router.get('/render/jobs/:jobId/download', (req, res) => {
-  streamSafeArtifact(req, res, 'output.mp4', 'video/mp4', 'mp4');
+  void streamSafeArtifact(req, res, 'output.mp4', 'video/mp4', 'mp4').catch((err) => handleApiError(res, err));
 });
 
 // Download standalone mixed narration WAV
 router.get('/render/jobs/:jobId/audio', (req, res) => {
-  streamSafeArtifact(req, res, 'narration.wav', 'audio/wav', 'wav');
+  void streamSafeArtifact(req, res, 'narration.wav', 'audio/wav', 'wav').catch((err) => handleApiError(res, err));
 });
 
 // Download SRT / VTT subtitle file
 router.get('/render/jobs/:jobId/subtitles/:format', (req, res) => {
   const fmt = req.params.format === 'vtt' ? 'vtt' : 'srt';
-  streamSafeArtifact(
+  void streamSafeArtifact(
     req,
     res,
     fmt === 'vtt' ? 'subtitles.vtt' : 'subtitles.srt',
     fmt === 'vtt' ? 'text/vtt; charset=utf-8' : 'application/x-subrip; charset=utf-8',
     fmt
-  );
+  ).catch((err) => handleApiError(res, err));
 });
 
 // Manually delete ephemeral render file immediately after download
-router.delete('/render/jobs/:jobId', (req, res) => {
-  deleteRenderJob(req.params.jobId);
-  res.json({ ok: true, data: { deleted: true } });
+router.delete('/render/jobs/:jobId', async (req, res) => {
+  try {
+    await deleteRenderJobAsync(req.params.jobId);
+    res.json({ ok: true, data: { deleted: true } });
+  } catch (err) {
+    handleApiError(res, err);
+  }
 });
 
 export default router;

@@ -36,13 +36,16 @@ function makeScene(order: number, clipRef?: string): StoryboardScene {
   };
 }
 
-function fakeRenderResult(): RenderPipelineOutput {
+function fakeRenderResult(dir: string): RenderPipelineOutput {
+  fs.mkdirSync(dir, { recursive: true });
+  const mp4Path = path.join(dir, 'output.mp4');
+  fs.writeFileSync(mp4Path, Buffer.from('FAKE_MP4_OUTPUT'));
   return {
-    mp4Path: '/tmp/fake.mp4',
-    srtPath: '/tmp/fake.srt',
-    vttPath: '/tmp/fake.vtt',
-    wavPath: '/tmp/fake.wav',
-    outputSizeBytes: 1024,
+    mp4Path,
+    srtPath: '',
+    vttPath: '',
+    wavPath: '',
+    outputSizeBytes: 15,
     totalDurationSec: 4,
     renderDurationSec: 0.1,
     width: 1280,
@@ -123,23 +126,28 @@ test('2. Clip remains accessible throughout a long-running render even when save
 test('3. Completed render job cleans up its temporary clips', async () => {
   const clipRef = await saveClip(Buffer.from('completed-job-clip').toString('base64'));
   assert.equal(await defaultClipStore.hasClip(clipRef), true);
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cf-fake-3-'));
 
-  const job = enqueueRenderJob(
-    {
-      projectId: `proj-complete-${Date.now()}`,
-      projectTitle: 'Completed Test',
-      aspectRatio: '16:9',
-      visualStyle: 'Modern Technical Explainer',
-      scenes: [makeScene(1, clipRef)],
-      includeSubtitles: false,
-      includeMusicBed: false,
-    },
-    async () => fakeRenderResult()
-  );
+  try {
+    const job = enqueueRenderJob(
+      {
+        projectId: `proj-complete-${Date.now()}`,
+        projectTitle: 'Completed Test',
+        aspectRatio: '16:9',
+        visualStyle: 'Modern Technical Explainer',
+        scenes: [makeScene(1, clipRef)],
+        includeSubtitles: false,
+        includeMusicBed: false,
+      },
+      async () => fakeRenderResult(workDir)
+    );
 
-  const finalJob = await waitForJobTerminal(job.id);
-  assert.equal(finalJob.status, 'completed');
-  assert.equal(await defaultClipStore.hasClip(clipRef), false);
+    const finalJob = await waitForJobTerminal(job.id);
+    assert.equal(finalJob.status, 'completed');
+    assert.equal(await defaultClipStore.hasClip(clipRef), false);
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
 });
 
 test('4. Failed render job cleans up clips safely after retry exhaustion', async () => {
@@ -175,56 +183,63 @@ test('4. Failed render job cleans up clips safely after retry exhaustion', async
 test('5. Two concurrent render jobs cannot delete each other’s shared clips', async () => {
   const sharedClip = await saveClip(Buffer.from('shared-clip').toString('base64'));
   const exclusiveClipA = await saveClip(Buffer.from('clip-a').toString('base64'));
+  const workDirA = fs.mkdtempSync(path.join(os.tmpdir(), 'cf-fake-5a-'));
+  const workDirB = fs.mkdtempSync(path.join(os.tmpdir(), 'cf-fake-5b-'));
 
   let releaseJobB!: () => void;
   const jobBGate = new Promise<void>((resolve) => {
     releaseJobB = resolve;
   });
 
-  const jobA = enqueueRenderJob(
-    {
-      projectId: `proj-a-${Date.now()}`,
-      projectTitle: 'Concurrent A',
-      aspectRatio: '16:9',
-      visualStyle: 'Modern Technical Explainer',
-      scenes: [makeScene(1, sharedClip), makeScene(2, exclusiveClipA)],
-      includeSubtitles: false,
-      includeMusicBed: false,
-    },
-    async () => fakeRenderResult()
-  );
+  try {
+    const jobA = enqueueRenderJob(
+      {
+        projectId: `proj-a-${Date.now()}`,
+        projectTitle: 'Concurrent A',
+        aspectRatio: '16:9',
+        visualStyle: 'Modern Technical Explainer',
+        scenes: [makeScene(1, sharedClip), makeScene(2, exclusiveClipA)],
+        includeSubtitles: false,
+        includeMusicBed: false,
+      },
+      async () => fakeRenderResult(workDirA)
+    );
 
-  const jobB = enqueueRenderJob(
-    {
-      projectId: `proj-b-${Date.now()}`,
-      projectTitle: 'Concurrent B',
-      aspectRatio: '16:9',
-      visualStyle: 'Modern Technical Explainer',
-      scenes: [makeScene(1, sharedClip)],
-      includeSubtitles: false,
-      includeMusicBed: false,
-    },
-    async () => {
-      await jobBGate;
-      const buf = await defaultClipStore.loadClip(sharedClip);
-      assert.equal(buf.toString(), 'shared-clip');
-      return fakeRenderResult();
-    }
-  );
+    const jobB = enqueueRenderJob(
+      {
+        projectId: `proj-b-${Date.now()}`,
+        projectTitle: 'Concurrent B',
+        aspectRatio: '16:9',
+        visualStyle: 'Modern Technical Explainer',
+        scenes: [makeScene(1, sharedClip)],
+        includeSubtitles: false,
+        includeMusicBed: false,
+      },
+      async () => {
+        await jobBGate;
+        const buf = await defaultClipStore.loadClip(sharedClip);
+        assert.equal(buf.toString(), 'shared-clip');
+        return fakeRenderResult(workDirB);
+      }
+    );
 
-  // Wait for Job A to finish while Job B is still running
-  const finishedA = await waitForJobTerminal(jobA.id);
-  assert.equal(finishedA.status, 'completed');
+    // Wait for Job A to finish while Job B is still running
+    const finishedA = await waitForJobTerminal(jobA.id);
+    assert.equal(finishedA.status, 'completed');
 
-  // Job A's exclusive clip is deleted, but sharedClip MUST remain for Job B
-  assert.equal(await defaultClipStore.hasClip(exclusiveClipA), false);
-  assert.equal(await defaultClipStore.hasClip(sharedClip), true);
+    // Job A's exclusive clip is deleted, but sharedClip MUST remain for Job B
+    assert.equal(await defaultClipStore.hasClip(exclusiveClipA), false);
+    assert.equal(await defaultClipStore.hasClip(sharedClip), true);
 
-  // Now let Job B finish; sharedClip should now be cleaned up
-  releaseJobB();
-  const finishedB = await waitForJobTerminal(jobB.id);
-  assert.equal(finishedB.status, 'completed');
-  assert.equal(await defaultClipStore.hasClip(sharedClip), false);
+    // Now let Job B finish; sharedClip should now be cleaned up
+    releaseJobB();
+    const finishedB = await waitForJobTerminal(jobB.id);
+    assert.equal(finishedB.status, 'completed');
+    assert.equal(await defaultClipStore.hasClip(sharedClip), false);
+  } finally {
+    fs.rmSync(workDirA, { recursive: true, force: true });
+    fs.rmSync(workDirB, { recursive: true, force: true });
+  }
 });
 
 test('6. Missing clips produce actionable errors identifying scene and clip ID', async () => {

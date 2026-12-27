@@ -20,7 +20,7 @@ import {
   requestGeneratePresenterRef,
   requestStartRender,
   requestSynthesizeNarration,
-  triggerFileDownload,
+  verifyAndDownloadFile,
 } from '../services/api';
 import type {
   NarrationVoice,
@@ -485,6 +485,9 @@ export function RenderPreviewView({
                     src={readyMp4Job.downloadUrl}
                     controls
                     playsInline
+                    onError={() =>
+                      setRenderError('Could not load rendered MP4 stream. The temporary file may have expired — try re-rendering.')
+                    }
                     className={
                       project.aspectRatio === '9:16'
                         ? 'max-h-[540px] w-auto rounded'
@@ -495,13 +498,18 @@ export function RenderPreviewView({
 
                 <div className="flex flex-wrap items-center gap-2.5 px-5 py-4 border-t border-slate-800/80">
                   <button
-                    onClick={() => {
-                      triggerFileDownload(`${readyMp4Job.downloadUrl}?dl=1`);
-                      onUpdateProject({
-                        ...project,
-                        exportCount: (project.exportCount || 0) + 1,
-                        lastExportAt: new Date().toISOString(),
-                      });
+                    onClick={async () => {
+                      setRenderError(null);
+                      try {
+                        await verifyAndDownloadFile(`${readyMp4Job.downloadUrl}?dl=1`);
+                        onUpdateProject({
+                          ...project,
+                          exportCount: (project.exportCount || 0) + 1,
+                          lastExportAt: new Date().toISOString(),
+                        });
+                      } catch (err) {
+                        setRenderError(err instanceof Error ? err.message : 'MP4 download failed.');
+                      }
                     }}
                     className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-500 transition-colors"
                   >
@@ -509,14 +517,28 @@ export function RenderPreviewView({
                     Download MP4 with Voiceover
                   </button>
                   <button
-                    onClick={() => triggerFileDownload(`/api/render/jobs/${readyMp4Job.id}/audio?dl=1`)}
+                    onClick={async () => {
+                      setRenderError(null);
+                      try {
+                        await verifyAndDownloadFile(`/api/render/jobs/${readyMp4Job.id}/audio?dl=1`);
+                      } catch (err) {
+                        setRenderError(err instanceof Error ? err.message : 'Audio download failed.');
+                      }
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 px-3.5 py-2.5 text-[13px] text-slate-200 hover:bg-slate-800"
                   >
                     <Volume2 className="h-4 w-4" />
                     Voiceover (.wav)
                   </button>
                   <button
-                    onClick={() => triggerFileDownload(`/api/render/jobs/${readyMp4Job.id}/subtitles/srt?dl=1`)}
+                    onClick={async () => {
+                      setRenderError(null);
+                      try {
+                        await verifyAndDownloadFile(`/api/render/jobs/${readyMp4Job.id}/subtitles/srt?dl=1`);
+                      } catch (err) {
+                        setRenderError(err instanceof Error ? err.message : 'Subtitle download failed.');
+                      }
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 px-3.5 py-2.5 text-[13px] text-slate-200 hover:bg-slate-800"
                   >
                     Subtitles (.srt)

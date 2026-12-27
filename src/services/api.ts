@@ -256,6 +256,18 @@ export function triggerFileDownload(url: string, filename?: string): void {
   document.body.removeChild(a);
 }
 
+export async function verifyAndDownloadFile(url: string, filename?: string): Promise<void> {
+  const headRes = await fetch(url, { method: 'HEAD' });
+  if (!headRes.ok) {
+    const errRes = await fetch(url.replace(/[?&]dl=1/, '')).catch(() => null);
+    const payload = errRes
+      ? await errRes.json().catch(() => ({ error: `Download failed (HTTP ${headRes.status})` }))
+      : { error: `Download failed (HTTP ${headRes.status})` };
+    throw new Error(payload.error || `Download failed (HTTP ${headRes.status})`);
+  }
+  triggerFileDownload(url, filename);
+}
+
 export function downloadTextFile(content: string, filename: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);

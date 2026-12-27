@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import { Download, Loader2, RefreshCw, Trash2, Volume2 } from 'lucide-react';
 import { formatDuration, formatUsd } from '../lib/cost';
-import { triggerFileDownload } from '../services/api';
+import { verifyAndDownloadFile } from '../services/api';
 import type { RenderJob } from '../types/studio';
 
 interface RenderJobsViewProps {
@@ -16,6 +17,17 @@ export function RenderJobsView({
   onDeleteJob,
   onOpenProject,
 }: RenderJobsViewProps) {
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+
+  const handleDownload = async (url: string) => {
+    setDownloadError(null);
+    try {
+      await verifyAndDownloadFile(url);
+    } catch (err) {
+      setDownloadError(err instanceof Error ? err.message : 'Download failed.');
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -33,6 +45,12 @@ export function RenderJobsView({
           Refresh
         </button>
       </div>
+
+      {downloadError && (
+        <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+          {downloadError}
+        </div>
+      )}
 
       {jobs.length === 0 ? (
         <div className="rounded-xl border border-slate-800/80 bg-[#0F1522] p-12 text-center">
@@ -72,14 +90,14 @@ export function RenderJobsView({
                     {job.status === 'completed' && job.downloadUrl && (
                       <>
                         <button
-                          onClick={() => triggerFileDownload(`${job.downloadUrl}?dl=1`)}
+                          onClick={() => void handleDownload(`${job.downloadUrl}?dl=1`)}
                           className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-[12.5px] font-medium text-white hover:bg-blue-500"
                         >
                           <Download className="h-3.5 w-3.5" />
                           MP4
                         </button>
                         <button
-                          onClick={() => triggerFileDownload(`/api/render/jobs/${job.id}/audio?dl=1`)}
+                          onClick={() => void handleDownload(`/api/render/jobs/${job.id}/audio?dl=1`)}
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 px-2.5 py-1.5 text-[12px] text-slate-200 hover:bg-slate-800"
                           title="Download mixed voiceover WAV"
                         >
