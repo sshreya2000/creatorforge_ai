@@ -1,9 +1,18 @@
 import { GoogleGenAI } from '@google/genai';
+import textToSpeech from '@google-cloud/text-to-speech';
 import { SERVER_CONFIG } from '../config';
 import type { NarrationVoice } from '../../src/types/studio';
 
 // Dedicated module-scope audioAi client using v1beta for gemini-3.8-flash-lite-tts
 let audioAiClient: GoogleGenAI | null = null;
+let cloudTtsClient: InstanceType<typeof textToSpeech.TextToSpeechClient> | null = null;
+
+function getCloudTtsClient() {
+  if (!cloudTtsClient) {
+    cloudTtsClient = new textToSpeech.TextToSpeechClient();
+  }
+  return cloudTtsClient;
+}
 
 function getAudioAiClient(): GoogleGenAI {
   if (!process.env.GEMINI_API_KEY) {
@@ -57,6 +66,55 @@ export interface SynthesizeSpeechResult {
   voice: NarrationVoice;
 }
 
+async function synthesizeWithCloudTts(params: {
+  text: string;
+  voice: NarrationVoice;
+  languageCode: string;
+}): Promise<SynthesizeSpeechResult> {
+  const client = getCloudTtsClient();
+  const primaryVoice = `${params.languageCode}-Chirp3-HD-${params.voice}`;
+  const fallbackVoice = `${params.languageCode}-Neural2-F`;
+
+  const callTts = async (voiceName: string) => {
+    const [response] = await client.synthesizeSpeech({
+      input: { text: params.text },
+      voice: { languageCode: params.languageCode, name: voiceName, ssmlGender: 'FEMALE' },
+      audioConfig: { audioEncoding: 'LINEAR16', sampleRateHertz: 24000 },
+    });
+    return response;
+  };
+
+  let response;
+  try {
+    response = await callTts(primaryVoice);
+  } catch {
+    response = await callTts(fallbackVoice);
+  }
+
+  if (!response.audioContent) {
+    throw new Error('Google Cloud Text-to-Speech returned no audio content.');
+  }
+
+  const wavBuffer = Buffer.isBuffer(response.audioContent)
+    ? response.audioContent
+    : typeof response.audioContent === 'string'
+      ? Buffer.from(response.audioContent, 'base64')
+      : Buffer.from(response.audioContent);
+
+  const audioBase64 = wavBuffer.toString('base64');
+  const durationSec = parseWavDurationSeconds(wavBuffer);
+
+  return {
+    audioBase64,
+    mimeType: 'audio/wav',
+    durationSec:
+      durationSec > 0 ? durationSec : Math.max(2, Math.round(params.text.split(/\s+/).length / 2.4)),
+    characterCount: params.text.length,
+    provider: 'cloud-tts',
+    voice: params.voice,
+  };
+}
+
 export async function synthesizeNarration(params: {
   text: string;
   voice: NarrationVoice;
@@ -68,15 +126,18 @@ export async function synthesizeNarration(params: {
     throw new Error('Narration text cannot be empty.');
   }
 
-  // Adapter hook for production Google Cloud Text-to-Speech via ADC
-  if (SERVER_CONFIG.enableCloudTts && SERVER_CONFIG.gcpProjectId) {
-    throw new Error(
-      'Google Cloud Text-to-Speech adapter is enabled (ENABLE_CLOUD_TTS=true), please install @google-cloud/text-to-speech and grant roles/texttospeech.user on Cloud Run.'
-    );
+  const langCode = params.language?.toLowerCase().startsWith('en') || !params.language ? 'en-US' : 'en-US';
+
+  // Use Google Cloud Text-to-Speech via ADC when enabled or on Vertex AI without a Gemini API key
+  if (SERVER_CONFIG.enableCloudTts || (SERVER_CONFIG.useVertexAi && !process.env.GEMINI_API_KEY)) {
+    return synthesizeWithCloudTts({
+      text: cleanText,
+      voice: params.voice,
+      languageCode: langCode,
+    });
   }
 
   const audioAi = getAudioAiClient();
-  const langCode = params.language?.toLowerCase().startsWith('en') || !params.language ? 'en-US' : 'en-US';
 
   const interaction = await audioAi.interactions.create({
     model: SERVER_CONFIG.ttsModel,

@@ -68,11 +68,12 @@ export function getProviderRuntimeInfo() {
     veoModelPremium: SERVER_CONFIG.veoModelPremium,
     veoModelFast: SERVER_CONFIG.veoModelFast,
     omniVideoModel: SERVER_CONFIG.omniVideoModel,
-    ttsProvider: SERVER_CONFIG.enableCloudTts
-      ? 'Google Cloud Text-to-Speech (ADC)'
-      : SERVER_CONFIG.hasGeminiApiKey
-        ? 'Gemini TTS (audio/wav)'
-        : 'Not Configured',
+    ttsProvider:
+      SERVER_CONFIG.enableCloudTts || (SERVER_CONFIG.useVertexAi && !SERVER_CONFIG.hasGeminiApiKey)
+        ? 'Google Cloud Text-to-Speech (ADC)'
+        : SERVER_CONFIG.hasGeminiApiKey
+          ? 'Gemini TTS (audio/wav)'
+          : 'Not Configured',
     ttsModel: SERVER_CONFIG.ttsModel,
     storageMode: 'Ephemeral Download Only (Zero Permanent Storage)',
     ffmpegEnabled: true,

@@ -230,6 +230,7 @@ export function RenderPreviewView({
     let working = project;
     try {
       for (const sc of project.scenes) {
+        if (sc.audioBase64) continue;
         working = await generateVoiceForScene(sc.id, working);
       }
     } catch (err) {
