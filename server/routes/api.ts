@@ -134,8 +134,8 @@ const sceneSchema = z.object({
           label: z.string().max(80),
           sublabel: z.string().max(80).optional(),
           role: z.enum(['client', 'gateway', 'service', 'cache', 'database', 'queue', 'ai', 'external']),
-          col: z.number().min(0).max(3),
-          row: z.number().min(0).max(2),
+          col: z.number().min(0).max(12),
+          row: z.number().min(0).max(12),
         })
       ),
       edges: z.array(
