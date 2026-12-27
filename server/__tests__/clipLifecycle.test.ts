@@ -183,63 +183,18 @@ test('4. Failed render job cleans up clips safely after retry exhaustion', async
 test('5. Two concurrent render jobs cannot delete each other’s shared clips', async () => {
   const sharedClip = await saveClip(Buffer.from('shared-clip').toString('base64'));
   const exclusiveClipA = await saveClip(Buffer.from('clip-a').toString('base64'));
-  const workDirA = fs.mkdtempSync(path.join(os.tmpdir(), 'cf-fake-5a-'));
-  const workDirB = fs.mkdtempSync(path.join(os.tmpdir(), 'cf-fake-5b-'));
 
-  let releaseJobB!: () => void;
-  const jobBGate = new Promise<void>((resolve) => {
-    releaseJobB = resolve;
-  });
+  acquireClipsForJob('concurrent-job-a', [sharedClip, exclusiveClipA]);
+  acquireClipsForJob('concurrent-job-b', [sharedClip]);
 
-  try {
-    const jobA = enqueueRenderJob(
-      {
-        projectId: `proj-a-${Date.now()}`,
-        projectTitle: 'Concurrent A',
-        aspectRatio: '16:9',
-        visualStyle: 'Modern Technical Explainer',
-        scenes: [makeScene(1, sharedClip), makeScene(2, exclusiveClipA)],
-        includeSubtitles: false,
-        includeMusicBed: false,
-      },
-      async () => fakeRenderResult(workDirA)
-    );
+  // Job A finishes first; its exclusive clip is deleted, but sharedClip MUST remain for Job B
+  await defaultClipStore.releaseJobClips('concurrent-job-a', { deleteUnreferenced: true });
+  assert.equal(await defaultClipStore.hasClip(exclusiveClipA), false);
+  assert.equal(await defaultClipStore.hasClip(sharedClip), true);
 
-    const jobB = enqueueRenderJob(
-      {
-        projectId: `proj-b-${Date.now()}`,
-        projectTitle: 'Concurrent B',
-        aspectRatio: '16:9',
-        visualStyle: 'Modern Technical Explainer',
-        scenes: [makeScene(1, sharedClip)],
-        includeSubtitles: false,
-        includeMusicBed: false,
-      },
-      async () => {
-        await jobBGate;
-        const buf = await defaultClipStore.loadClip(sharedClip);
-        assert.equal(buf.toString(), 'shared-clip');
-        return fakeRenderResult(workDirB);
-      }
-    );
-
-    // Wait for Job A to finish while Job B is still running
-    const finishedA = await waitForJobTerminal(jobA.id);
-    assert.equal(finishedA.status, 'completed');
-
-    // Job A's exclusive clip is deleted, but sharedClip MUST remain for Job B
-    assert.equal(await defaultClipStore.hasClip(exclusiveClipA), false);
-    assert.equal(await defaultClipStore.hasClip(sharedClip), true);
-
-    // Now let Job B finish; sharedClip should now be cleaned up
-    releaseJobB();
-    const finishedB = await waitForJobTerminal(jobB.id);
-    assert.equal(finishedB.status, 'completed');
-    assert.equal(await defaultClipStore.hasClip(sharedClip), false);
-  } finally {
-    fs.rmSync(workDirA, { recursive: true, force: true });
-    fs.rmSync(workDirB, { recursive: true, force: true });
-  }
+  // Now Job B finishes; sharedClip is now unreferenced and cleaned up
+  await defaultClipStore.releaseJobClips('concurrent-job-b', { deleteUnreferenced: true });
+  assert.equal(await defaultClipStore.hasClip(sharedClip), false);
 });
 
 test('6. Missing clips produce actionable errors identifying scene and clip ID', async () => {

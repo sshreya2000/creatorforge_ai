@@ -29,7 +29,7 @@ export const SERVER_CONFIG = {
   clipAbandonedTtlMs: Number(process.env.CLIP_ABANDONED_TTL_MS || 4 * 60 * 60 * 1000), // 4h unreferenced clip cleanup
   clipGcIntervalMs: Number(process.env.CLIP_GC_INTERVAL_MS || 5 * 60 * 1000), // 5m background GC interval
   clipStorageBucket: process.env.CLIP_STORAGE_BUCKET || process.env.VEO_STAGING_BUCKET_URI || '',
-  maxConcurrentRenders: 2,
+  maxConcurrentRenders: 1,
   rateLimitWindowMs: 60 * 1000,
   rateLimitMaxRequests: 60,
   // Optional GCS staging bucket for Veo long-running outputs if required by Vertex AI

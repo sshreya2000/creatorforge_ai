@@ -70,6 +70,129 @@ function mapXfadeTransition(t?: string): string {
   return t === 'fade' ? 'fade' : 'dissolve';
 }
 
+export type FfmpegRunner = (cmd: string, args: string[], cwd?: string) => Promise<void>;
+
+export interface MergeNode {
+  clipPath: string;
+  durationSec: number;
+  lastSceneIndex: number;
+  isIntermediate?: boolean;
+}
+
+/**
+ * Pairwise binary-tree xfade merger.
+ * Opens only 2 video streams per FFmpeg process (O(1) decoder memory instead of O(N)),
+ * preserves exact scene order, transition types, transition offsets, and non-overlapping audio.
+ */
+export async function mergeClipsPairwise(params: {
+  nodes: MergeNode[];
+  transitions: Array<string | undefined>;
+  transitionDur: number;
+  jobDir: string;
+  outputPath: string;
+  preset: string;
+  crf: string;
+  threads?: number;
+  runner?: FfmpegRunner;
+}): Promise<number> {
+  const {
+    transitions,
+    transitionDur,
+    jobDir,
+    outputPath,
+    preset,
+    crf,
+    threads = 2,
+    runner = runCommand,
+  } = params;
+
+  let current = [...params.nodes];
+  if (current.length === 0) {
+    throw new Error('Cannot merge zero scene clips.');
+  }
+  if (current.length === 1) {
+    if (path.resolve(current[0].clipPath) !== path.resolve(outputPath)) {
+      fs.copyFileSync(current[0].clipPath, outputPath);
+    }
+    return current[0].durationSec;
+  }
+
+  const intermediateFiles: string[] = [];
+  let round = 0;
+
+  try {
+    while (current.length > 1) {
+      round++;
+      const next: MergeNode[] = [];
+
+      for (let i = 0; i < current.length; i += 2) {
+        if (i + 1 >= current.length) {
+          next.push(current[i]);
+          continue;
+        }
+
+        const left = current[i];
+        const right = current[i + 1];
+        const isFinalMerge = current.length === 2 && i === 0;
+        const pairOut = isFinalMerge
+          ? outputPath
+          : path.join(jobDir, `merge_r${round}_${i / 2}.mp4`);
+
+        if (!isFinalMerge) {
+          intermediateFiles.push(pairOut);
+        }
+
+        const xfadeType = mapXfadeTransition(transitions[left.lastSceneIndex]);
+        const safeOffset = Math.max(0.2, left.durationSec - transitionDur);
+        const trimDur = Math.max(0.2, left.durationSec - transitionDur);
+        const filterComplex = [
+          `[0:v][1:v]xfade=transition=${xfadeType}:duration=${transitionDur}:offset=${safeOffset.toFixed(3)}[vout]`,
+          `[0:a]atrim=0:${trimDur.toFixed(3)},asetpts=PTS-STARTPTS[a0]`,
+          `[1:a]asetpts=PTS-STARTPTS[a1]`,
+          `[a0][a1]concat=n=2:v=0:a=1[aout]`,
+        ].join(';');
+
+        await runner('ffmpeg', [
+          '-y',
+          '-threads', String(threads),
+          '-i', left.clipPath,
+          '-i', right.clipPath,
+          '-filter_complex', filterComplex,
+          '-map', '[vout]',
+          '-map', '[aout]',
+          '-c:v', 'libx264',
+          '-preset', preset,
+          '-crf', crf,
+          '-threads', String(threads),
+          '-c:a', 'aac',
+          '-b:a', '192k',
+          pairOut,
+        ]);
+
+        // Delete consumed intermediate files immediately to keep /tmp (RAM) low
+        if (left.isIntermediate) fs.rmSync(left.clipPath, { force: true });
+        if (right.isIntermediate) fs.rmSync(right.clipPath, { force: true });
+
+        next.push({
+          clipPath: pairOut,
+          durationSec: trimDur + right.durationSec,
+          lastSceneIndex: right.lastSceneIndex,
+          isIntermediate: !isFinalMerge,
+        });
+      }
+
+      current = next;
+    }
+
+    return current[0].durationSec;
+  } catch (err) {
+    for (const f of intermediateFiles) {
+      fs.rmSync(f, { force: true });
+    }
+    throw err;
+  }
+}
+
 /**
  * Production post-production pipeline:
  * 1. For scenes with an AI-generated 3D MP4 clip (Veo 3.1 / Gemini Omni), scales & trims cleanly to narration duration.
@@ -162,7 +285,7 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
       fs.writeFileSync(rawClipPath, await loadClip(scene.generatedClipBase64));
       // If narration is longer than the clip, hold the last frame instead of replaying it
       const labels = writeLabelPngs(sceneDir, scene.onScreenText || [], width, height);
-      let graph = `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${outputFps},tpad=stop_mode=clone:stop_duration=${durationSec.toFixed(2)}[v0]`;
+      let graph = `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=${outputFps},tpad=stop_mode=clone:stop_duration=${durationSec.toFixed(2)}[v0]`;
       labels.forEach((_, n) => {
         const start = (0.4 + (n * durationSec * 0.6) / labels.length).toFixed(2);
         graph += `;[${n + 2}:v]format=rgba,fade=t=in:st=${start}:d=0.4:alpha=1[l${n}];[v${n}][l${n}]overlay=0:0[v${n + 1}]`;
@@ -170,6 +293,7 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
       graph += `;[v${labels.length}]format=yuv420p[v]`;
       await runCommand('ffmpeg', [
         '-y',
+        '-threads', '2',
         '-i', rawClipPath,
         '-i', normWavPath,
         ...labels.flatMap((p) => ['-loop', '1', '-framerate', String(outputFps), '-t', durationSec.toFixed(2), '-i', p]),
@@ -179,6 +303,7 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
         '-c:v', 'libx264',
         '-preset', preset,
         '-crf', crf,
+        '-threads', '2',
         '-c:a', 'aac',
         '-b:a', '192k',
         '-t', durationSec.toFixed(2),
@@ -219,6 +344,7 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
 
       await runCommand('ffmpeg', [
         '-y',
+        '-threads', '2',
         '-framerate', stepFps.toFixed(4),
         '-i', path.join(sceneDir, 'frame_%04d.png'),
         '-i', normWavPath,
@@ -226,6 +352,7 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
         '-c:v', 'libx264',
         '-preset', preset,
         '-crf', crf,
+        '-threads', '2',
         '-c:a', 'aac',
         '-b:a', '160k',
         '-shortest',
@@ -255,48 +382,21 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
   let usedXfade = false;
 
   if (useXfade && sceneClips.length > 1) {
-    // Build smooth xfade + end-to-end audio filtergraph (voices never overlap)
-    const inputArgs: string[] = [];
-    for (const clip of sceneClips) inputArgs.push('-i', clip);
-
-    const filterParts: string[] = [];
-    let currentV = '[0:v]';
-    let offset = sceneDurations[0] - transitionDur;
-
-    for (let i = 1; i < sceneClips.length; i++) {
-      const nextV = `[${i}:v]`;
-      const outV = i === sceneClips.length - 1 ? '[vout]' : `[vx${i}]`;
-      const xfadeType = mapXfadeTransition(input.scenes[i - 1]?.transition);
-      const safeOffset = Math.max(0.2, offset).toFixed(2);
-      filterParts.push(
-        `${currentV}${nextV}xfade=transition=${xfadeType}:duration=${transitionDur}:offset=${safeOffset}${outV}`
-      );
-      currentV = outV;
-      offset += sceneDurations[i] - transitionDur;
-    }
-
-    // Join voice tracks end to end (no crossfade), so voices never overlap
-    sceneClips.forEach((_, i) => {
-      const trim = i < sceneClips.length - 1 ? `atrim=0:${(sceneDurations[i] - transitionDur).toFixed(3)},` : '';
-      filterParts.push(`[${i}:a]${trim}asetpts=PTS-STARTPTS[a${i}]`);
-    });
-    filterParts.push(`${sceneClips.map((_, i) => `[a${i}]`).join('')}concat=n=${sceneClips.length}:v=0:a=1[aout]`);
-
     try {
-      await runCommand('ffmpeg', [
-        '-y',
-        '-threads', '2',
-        ...inputArgs,
-        '-filter_complex', filterParts.join(';'),
-        '-map', '[vout]',
-        '-map', '[aout]',
-        '-c:v', 'libx264',
-        '-preset', preset,
-        '-crf', crf,
-        '-c:a', 'aac',
-        '-b:a', '192k',
-        mergedNoSubPath,
-      ]);
+      await mergeClipsPairwise({
+        nodes: sceneClips.map((clipPath, idx) => ({
+          clipPath,
+          durationSec: sceneDurations[idx],
+          lastSceneIndex: idx,
+        })),
+        transitions: input.scenes.map((s) => s.transition),
+        transitionDur,
+        jobDir,
+        outputPath: mergedNoSubPath,
+        preset,
+        crf,
+        threads: 2,
+      });
       usedXfade = true;
     } catch {
       // Safe fallback to direct stream-copy concat if xfade fails on mismatched streams
@@ -410,11 +510,13 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
       'ffmpeg',
       [
         '-y',
+        '-threads', '2',
         '-i', 'merged_audio.mp4',
         '-vf', 'ass=subtitles.ass',
         '-c:v', 'libx264',
         '-preset', preset,
         '-crf', crf,
+        '-threads', '2',
         '-c:a', 'copy',
         '-movflags', '+faststart',
         'output.mp4',
