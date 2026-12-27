@@ -235,6 +235,16 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
     }
 
     sceneClips.push(clipPath);
+
+    // Free in-memory /tmp PNG frames and raw media immediately after encoding this scene
+    try {
+      for (const entry of fs.readdirSync(sceneDir)) {
+        if (entry === 'voice_norm.wav') continue;
+        fs.rmSync(path.join(sceneDir, entry), { force: true });
+      }
+    } catch {
+      // Non-fatal per-scene cleanup
+    }
   }
 
   input.onProgress(70, 'mixing_audio', 'Combining scenes with smooth fade transitions and voiceover');
@@ -275,6 +285,7 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
     try {
       await runCommand('ffmpeg', [
         '-y',
+        '-threads', '2',
         ...inputArgs,
         '-filter_complex', filterParts.join(';'),
         '-map', '[vout]',
@@ -343,6 +354,14 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
       '-c:a', 'pcm_s16le',
       wavPath,
     ]);
+  }
+
+  // Free scene clips and frame dirs right after merging to keep /tmp (RAM) low
+  try {
+    fs.rmSync(framesRoot, { recursive: true, force: true });
+    for (const c of sceneClips) fs.rmSync(c, { force: true });
+  } catch {
+    // Non-fatal cleanup
   }
 
   const totalDurationSec = Number(
