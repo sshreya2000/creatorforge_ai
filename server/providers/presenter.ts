@@ -83,21 +83,24 @@ export async function generatePresenterReferenceImage(params?: {
     .filter(Boolean)
     .join(' ');
 
-  const interaction = await ai.interactions.create({
+  const response = await ai.models.generateContent({
     model: SERVER_CONFIG.imageModel,
-    input: prompt,
-    store: false,
+    contents: prompt,
+    config: {
+      responseModalities: ['IMAGE'],
+    },
   });
 
-  const img = interaction.output_image;
-  if (!img?.data) {
+  const parts = response.candidates?.[0]?.content?.parts || [];
+  const imgPart = parts.find((p) => p.inlineData?.data);
+  if (!imgPart?.inlineData?.data) {
     throw new Error(
       `Character reference generation with ${SERVER_CONFIG.imageModel} returned no image data. Check model availability and billing.`
     );
   }
 
-  const mimeType = img.mime_type || 'image/png';
-  return setPresenterReferenceCache(img.data, mimeType);
+  const mimeType = imgPart.inlineData.mimeType || 'image/png';
+  return setPresenterReferenceCache(imgPart.inlineData.data, mimeType);
 }
 
 /**

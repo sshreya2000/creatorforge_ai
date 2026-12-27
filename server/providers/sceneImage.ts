@@ -16,16 +16,20 @@ export async function generateSceneImage(params: {
       })
     : new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
-  const input: Array<Record<string, unknown>> = [];
+  const parts: Array<
+    | { inlineData: { data: string; mimeType: string } }
+    | { text: string }
+  > = [];
+
   if (params.characterRefBase64) {
-    input.push({
-      type: 'image',
-      data: params.characterRefBase64,
-      mime_type: params.characterRefMimeType || 'image/png',
+    parts.push({
+      inlineData: {
+        data: params.characterRefBase64,
+        mimeType: params.characterRefMimeType || 'image/png',
+      },
     });
   }
-  input.push({
-    type: 'text',
+  parts.push({
     text: [
       'Create the opening frame of ONE educational 3D cartoon scene.',
       params.characterRefBase64
@@ -33,17 +37,29 @@ export async function generateSceneImage(params: {
         : '',
       params.scenePrompt,
       'Show one main idea with large, simple objects a beginner can follow. Leave the top and bottom clear for captions. No text, letters or watermarks in the image.',
-    ].join(' '),
+    ]
+      .filter(Boolean)
+      .join(' '),
   });
 
-  const interaction = await ai.interactions.create({
+  const response = await ai.models.generateContent({
     model: SERVER_CONFIG.imageModel,
-    input: input as never,
-    store: false,
-    response_format: { type: 'image', aspect_ratio: params.aspectRatio },
+    contents: [{ role: 'user', parts }],
+    config: {
+      responseModalities: ['IMAGE'],
+      imageConfig: {
+        aspectRatio: params.aspectRatio,
+      },
+    },
   });
 
-  const img = interaction.output_image;
-  if (!img?.data) throw new Error('Scene image generation returned no image.');
-  return { base64: img.data, mimeType: img.mime_type || 'image/png' };
+  const outParts = response.candidates?.[0]?.content?.parts || [];
+  const imgPart = outParts.find((p) => p.inlineData?.data);
+  if (!imgPart?.inlineData?.data) {
+    throw new Error('Scene image generation returned no image.');
+  }
+  return {
+    base64: imgPart.inlineData.data,
+    mimeType: imgPart.inlineData.mimeType || 'image/png',
+  };
 }
