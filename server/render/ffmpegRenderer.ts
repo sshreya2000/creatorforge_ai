@@ -8,7 +8,7 @@ import { parseWavDurationSeconds } from '../providers/ttsProvider';
 import { inspectRenderedVideo } from '../providers/qaAgent';
 import { buildSceneSvg } from './svgSceneBuilder';
 import { writeLabelPngs } from './labelOverlay';
-import { loadClip } from '../providers/clipStore';
+import { loadClip, validateClipsForScenes } from '../providers/clipStore';
 import { buildSubtitleCues, generateAss, generateSrt, generateVtt } from '../../src/lib/subtitles';
 import type {
   AspectRatio,
@@ -82,6 +82,7 @@ function mapXfadeTransition(t?: string): string {
  */
 export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise<RenderPipelineOutput> {
   const startMs = Date.now();
+  await validateClipsForScenes(input.scenes);
   const engine: RenderEngine = input.renderEngine || 'hybrid-3d-svg';
   const hasAnyAiClip = input.scenes.some((s) => Boolean(s.generatedClipBase64));
   const useHd = engine !== 'svg-fast' || hasAnyAiClip;
@@ -158,7 +159,7 @@ export async function renderVideoWithFfmpeg(input: RenderPipelineInput): Promise
         `Composing 3D AI scene ${i + 1} of ${totalScenes}: ${scene.title}`
       );
       const rawClipPath = path.join(sceneDir, 'ai_raw.mp4');
-      fs.writeFileSync(rawClipPath, loadClip(scene.generatedClipBase64));
+      fs.writeFileSync(rawClipPath, await loadClip(scene.generatedClipBase64));
       // If narration is longer than the clip, hold the last frame instead of replaying it
       const labels = writeLabelPngs(sceneDir, scene.onScreenText || [], width, height);
       let graph = `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${outputFps},tpad=stop_mode=clone:stop_duration=${durationSec.toFixed(2)}[v0]`;

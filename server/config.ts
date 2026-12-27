@@ -23,7 +23,12 @@ export const SERVER_CONFIG = {
   omniVideoModel: process.env.OMNI_VIDEO_MODEL || 'gemini-omni-1.2-flash',
   hasGeminiApiKey: Boolean(process.env.GEMINI_API_KEY),
   tempRenderRoot: path.resolve(os.tmpdir(), 'creatorforge-renders'),
-  defaultRenderTtlMs: Number(process.env.RENDER_TTL_MS || 30 * 60 * 1000), // 30 min ephemeral TTL
+  defaultRenderTtlMs: Number(process.env.RENDER_TTL_MS || 30 * 60 * 1000), // 30 min completed render-job retention
+  clipLocalDir: process.env.CLIP_LOCAL_DIR || path.resolve(os.tmpdir(), 'creatorforge-clips'),
+  clipActiveRetentionMs: Number(process.env.CLIP_ACTIVE_RETENTION_MS || 24 * 60 * 60 * 1000), // 24h max active ceiling
+  clipAbandonedTtlMs: Number(process.env.CLIP_ABANDONED_TTL_MS || 4 * 60 * 60 * 1000), // 4h unreferenced clip cleanup
+  clipGcIntervalMs: Number(process.env.CLIP_GC_INTERVAL_MS || 5 * 60 * 1000), // 5m background GC interval
+  clipStorageBucket: process.env.CLIP_STORAGE_BUCKET || process.env.VEO_STAGING_BUCKET_URI || '',
   maxConcurrentRenders: 2,
   rateLimitWindowMs: 60 * 1000,
   rateLimitMaxRequests: 60,

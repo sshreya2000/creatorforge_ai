@@ -13,7 +13,7 @@ import {
   setPresenterReferenceCache,
 } from '../providers/presenter';
 import { generateSceneImage } from '../providers/sceneImage';
-import { saveClip } from '../providers/clipStore';
+import { ClipValidationError, saveClip, validateClipsForScenes } from '../providers/clipStore';
 import { generateAi3dVideoClip } from '../providers/videoProvider';
 import {
   deleteRenderJob,
@@ -214,6 +214,10 @@ function handleApiError(res: express.Response, err: unknown) {
     });
     return;
   }
+  if (err instanceof ClipValidationError) {
+    res.status(400).json({ ok: false, error: err.message });
+    return;
+  }
   const message = err instanceof Error ? err.message : 'Unexpected server error.';
   res.status(500).json({ ok: false, error: message });
 }
@@ -357,7 +361,7 @@ router.post('/ai/video-clip', rateLimit, async (req, res) => {
       .parse(req.body);
 
     const clip = await generateAi3dVideoClip(body);
-    res.json({ ok: true, data: { ...clip, videoBase64: saveClip(clip.videoBase64) } });
+    res.json({ ok: true, data: { ...clip, videoBase64: await saveClip(clip.videoBase64) } });
   } catch (err) {
     handleApiError(res, err);
   }
@@ -428,9 +432,10 @@ router.post('/subtitles/export', (req, res) => {
 });
 
 // Enqueue async ephemeral H.264 MP4 render job
-router.post('/render/jobs', rateLimit, (req, res) => {
+router.post('/render/jobs', rateLimit, async (req, res) => {
   try {
     const input = renderRequestSchema.parse(req.body);
+    await validateClipsForScenes(input.scenes);
     const job = enqueueRenderJob({
       ...input,
       scenes: input.scenes as StoryboardScene[],

@@ -1,14 +1,21 @@
 import crypto from 'crypto';
 import { ASPECT_DIMENSIONS, SERVER_CONFIG } from '../config';
+import {
+  acquireClipsForJob,
+  ClipValidationError,
+  purgeAbandonedClips,
+  releaseJobClips,
+  validateClipsForScenes,
+} from '../providers/clipStore';
 import { cleanupJobDirectory, purgeExpiredTempDirs } from '../providers/storageProvider';
-import { renderVideoWithFfmpeg } from './ffmpegRenderer';
+import { renderVideoWithFfmpeg, type RenderPipelineInput, type RenderPipelineOutput } from './ffmpegRenderer';
 import { estimateRenderCost } from '../../src/lib/cost';
 import type { AspectRatio, RenderEngine, RenderJob, StoryboardScene, VisualStyle } from '../../src/types/studio';
 
 const jobs = new Map<string, RenderJob>();
 let activeRenders = 0;
 
-// Periodic GC so ephemeral renders never accumulate on disk
+// Periodic GC so ephemeral renders and abandoned clips never accumulate on disk
 const gcTimer = setInterval(() => {
   const now = Date.now();
   for (const [id, job] of jobs.entries()) {
@@ -20,7 +27,8 @@ const gcTimer = setInterval(() => {
     }
   }
   purgeExpiredTempDirs(SERVER_CONFIG.defaultRenderTtlMs);
-}, 60 * 1000);
+  void purgeAbandonedClips(SERVER_CONFIG.clipAbandonedTtlMs);
+}, SERVER_CONFIG.clipGcIntervalMs);
 if (gcTimer.unref) gcTimer.unref();
 
 export function listRenderJobs(): RenderJob[] {
@@ -36,6 +44,7 @@ export function getRenderJob(jobId: string): RenderJob | undefined {
 export function deleteRenderJob(jobId: string): boolean {
   const job = jobs.get(jobId);
   cleanupJobDirectory(jobId);
+  void releaseJobClips(jobId, { deleteUnreferenced: true });
   if (!job) return false;
   jobs.delete(jobId);
   return true;
@@ -65,7 +74,12 @@ export interface CreateRenderJobInput {
   subtitleFontScale?: number;
 }
 
-export function enqueueRenderJob(input: CreateRenderJobInput): RenderJob {
+export type RenderExecutor = (input: RenderPipelineInput) => Promise<RenderPipelineOutput>;
+
+export function enqueueRenderJob(
+  input: CreateRenderJobInput,
+  executor: RenderExecutor = renderVideoWithFfmpeg
+): RenderJob {
   // Prevent duplicate active render jobs for the same project
   const existing = Array.from(jobs.values()).find(
     (j) =>
@@ -112,34 +126,77 @@ export function enqueueRenderJob(input: CreateRenderJobInput): RenderJob {
 
   jobs.set(jobId, job);
   activeRenders++;
+  acquireClipsForJob(
+    jobId,
+    input.scenes.map((s) => s.generatedClipBase64)
+  );
 
   // Fire async background render without blocking HTTP response
   void (async () => {
     try {
-      const result = await renderVideoWithFfmpeg({
-        jobId,
-        projectTitle: input.projectTitle,
-        topic: input.topic,
-        aspectRatio: input.aspectRatio,
-        visualStyle: input.visualStyle,
-        scenes: input.scenes,
-        includeSubtitles: input.includeSubtitles,
-        includeMusicBed: input.includeMusicBed,
-        includeSfx: input.includeSfx,
-        cinematicTransitions: input.cinematicTransitions,
-        renderEngine: input.renderEngine,
-        qaEnabled: input.qaEnabled,
-        subtitlePosition: input.subtitlePosition,
-        subtitleFontScale: input.subtitleFontScale,
-        onProgress: (progress, stage, message) => {
-          const current = jobs.get(jobId);
-          if (current) {
-            current.progress = progress;
-            current.status = stage;
-            current.stageMessage = message;
-          }
-        },
-      });
+      await validateClipsForScenes(input.scenes);
+
+      let result: RenderPipelineOutput;
+      try {
+        result = await executor({
+          jobId,
+          projectTitle: input.projectTitle,
+          topic: input.topic,
+          aspectRatio: input.aspectRatio,
+          visualStyle: input.visualStyle,
+          scenes: input.scenes,
+          includeSubtitles: input.includeSubtitles,
+          includeMusicBed: input.includeMusicBed,
+          includeSfx: input.includeSfx,
+          cinematicTransitions: input.cinematicTransitions,
+          renderEngine: input.renderEngine,
+          qaEnabled: input.qaEnabled,
+          subtitlePosition: input.subtitlePosition,
+          subtitleFontScale: input.subtitleFontScale,
+          onProgress: (progress, stage, message) => {
+            const current = jobs.get(jobId);
+            if (current) {
+              current.progress = progress;
+              current.status = stage;
+              current.stageMessage = message;
+            }
+          },
+        });
+      } catch (firstErr) {
+        if (firstErr instanceof ClipValidationError) {
+          throw firstErr;
+        }
+        // Safe single retry while clips remain leased
+        const current = jobs.get(jobId);
+        if (current) {
+          current.retries += 1;
+          current.stageMessage = 'Retrying render after transient error...';
+        }
+        result = await executor({
+          jobId,
+          projectTitle: input.projectTitle,
+          topic: input.topic,
+          aspectRatio: input.aspectRatio,
+          visualStyle: input.visualStyle,
+          scenes: input.scenes,
+          includeSubtitles: input.includeSubtitles,
+          includeMusicBed: input.includeMusicBed,
+          includeSfx: input.includeSfx,
+          cinematicTransitions: input.cinematicTransitions,
+          renderEngine: input.renderEngine,
+          qaEnabled: input.qaEnabled,
+          subtitlePosition: input.subtitlePosition,
+          subtitleFontScale: input.subtitleFontScale,
+          onProgress: (progress, stage, message) => {
+            const j = jobs.get(jobId);
+            if (j) {
+              j.progress = progress;
+              j.status = stage;
+              j.stageMessage = message;
+            }
+          },
+        });
+      }
 
       const completedJob = jobs.get(jobId);
       if (completedJob) {
@@ -166,6 +223,7 @@ export function enqueueRenderJob(input: CreateRenderJobInput): RenderJob {
         failedJob.stageMessage = 'Render failed — temporary files cleaned up';
       }
     } finally {
+      await releaseJobClips(jobId, { deleteUnreferenced: true });
       activeRenders = Math.max(0, activeRenders - 1);
     }
   })();
