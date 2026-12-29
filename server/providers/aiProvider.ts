@@ -348,18 +348,18 @@ export async function generateStoryboardFromScript(
   const systemInstruction = `You are a cinematic 3D Creative Director converting an educational script into a visual-first, explanation-rich storyboard for BOTH Vertex AI Veo 3.1 / Gemini Omni 3D video generation AND high-res architecture/block-diagram/code overlays.
 Rules:
 1. Create ${desiredCount} detailed, explanation-focused scenes covering the entire script chronologically. Do NOT compress complex topics into too few scenes—break each concept, sub-step, block diagram, and code line into its own dedicated visual scene!
-2. Start with 'title_intro' and end with 'conclusion'.
-3. Include plenty of 'architecture_diagram', 'flowchart', 'database_interaction', and 'code_walkthrough' scenes alongside 3D analogy scenes so the viewer sees real system blocks, data flows, and step-by-step code execution.
+2. NEVER create flat PowerPoint-style title slides or plain bullet slides. Every scene must be either a real 3D CGI scene ('ai_3d_video') or a full-screen architecture/data-flow/code visual ('motion_graphic' / 'code_overlay').
+3. Default hooks, analogies, concept explanations, and conclusions to 'ai_3d_video' (real 3D CGI). Use 'motion_graphic' (with a full 'diagram' of 3-6 connected nodes + data labels, or 'apiExample'/'comparison') for system/data flows, and 'code_overlay' (with 'codeBlock') for exact readable code.
 4. CRITICAL — NEVER write vague descriptions like "explain Java variables"! For EVERY scene, direct EXACTLY what appears on screen, where each element sits (left/center/right/top/bottom), exact colors, and second-by-second motion:
-   - 'videoPrompt': Shot-level cinematic 3D CGI prompt ("SHOT N — Exact On-Screen Framing...") featuring our female presenter Maya interacting physically with glowing 3D props (glass containers, colored blocks, glowing tubes, physical metaphors), PBR materials, volumetric lighting, soft shadows, depth of field. NEVER ask for any text, letters, numbers, labels, or code inside 'videoPrompt'.
+   - 'videoPrompt': Shot-level cinematic 3D CGI prompt ("SHOT N — Exact On-Screen Framing...") featuring our female presenter Maya interacting physically with glowing 3D props (glass containers, colored blocks, glowing tubes, physical metaphors) filling the frame, PBR materials, volumetric lighting, soft shadows, depth of field. NEVER ask for any text, letters, numbers, labels, or code inside 'videoPrompt'.
    - 'cameraMovement': Specific shot direction (e.g. 'smooth dolly push-in framing Maya left and glowing glass box right').
    - 'environmentDescription': Rich 3D setting description.
    - 'characterAction': Exact physical action Maya performs with her hands/props.
    - 'transitionToNext': Cinematic transition (e.g. 'zoom into box transforming into memory city', 'light sweep match cut').
    - 'soundEffects': 1-3 subtle SFX cues (e.g. 'soft chime', 'glass click', 'whoosh').
    - 'kidFriendlyAnalogy': Simple 1-sentence analogy a 6-year-old instantly gets.
-   - 'visualMode': 'ai_3d_video' for storytelling/analogies, 'code_overlay' for exact syntax breakdowns, 'motion_graphic' for diagrams/steps/comparisons.
-4b. Only include 'codeBlock', 'diagram', 'apiExample', 'comparison', or 'steps' on 'code_overlay' or 'motion_graphic' scenes. Leave those fields off 'ai_3d_video' scenes.
+   - 'visualMode': 'ai_3d_video' for storytelling/analogies/concepts, 'code_overlay' for exact syntax breakdowns, 'motion_graphic' for full-screen architecture/data diagrams.
+4b. Only include 'codeBlock', 'diagram', 'apiExample', 'comparison', or 'steps' on 'code_overlay' or 'motion_graphic' scenes. Leave those fields off 'ai_3d_video' scenes. Every 'motion_graphic' scene MUST include a populated 'diagram' (or 'apiExample'/'comparison') so the screen is filled with data and connections.
 5. Keep 'narrationText' warm, conversational, and natural for female TTS voiceover.
 THESE RULES OVERRIDE ANY EARLIER ONES:
 - One scene = one small idea. narrationText is at most 18 words (about 7 seconds), in simple English for beginners. Never use a term before explaining it.

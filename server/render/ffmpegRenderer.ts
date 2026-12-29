@@ -67,7 +67,17 @@ export interface RenderPipelineOutput {
 }
 
 function mapXfadeTransition(t?: string): string {
-  return t === 'fade' ? 'fade' : 'dissolve';
+  switch (t) {
+    case 'slideleft':
+    case 'smoothleft':
+      return 'smoothleft';
+    case 'slideright':
+      return 'smoothright';
+    case 'fade':
+      return 'fade';
+    default:
+      return 'dissolve';
+  }
 }
 
 export type FfmpegRunner = (cmd: string, args: string[], cwd?: string) => Promise<void>;

@@ -163,6 +163,84 @@ function tokenizeCodeLine(line: string, p: Palette): Array<{ text: string; color
   return tokens;
 }
 
+const FEATURE_ACCENTS = [
+  { stroke: '#38BDF8', glow: 'rgba(56,189,248,0.28)', bg: '#0D2238' },
+  { stroke: '#A78BFA', glow: 'rgba(167,139,250,0.28)', bg: '#1E173B' },
+  { stroke: '#34D399', glow: 'rgba(52,211,153,0.28)', bg: '#0E2A22' },
+  { stroke: '#FBBF24', glow: 'rgba(251,191,36,0.28)', bg: '#30240E' },
+  { stroke: '#F472B6', glow: 'rgba(244,114,182,0.28)', bg: '#321426' },
+];
+
+function renderFeatureIcon(idx: number, cx: number, cy: number, color: string): string {
+  const kind = idx % 5;
+  switch (kind) {
+    case 0: // Box / Package
+      return `<g transform="translate(${cx - 18}, ${cy - 18})" fill="none" stroke="${color}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18 3 L32 10.5 L32 25.5 L18 33 L4 25.5 L4 10.5 Z"/>
+        <path d="M4 10.5 L18 18 L32 10.5"/>
+        <line x1="18" y1="18" x2="18" y2="33"/>
+      </g>`;
+    case 1: // CPU / Chip
+      return `<g transform="translate(${cx - 18}, ${cy - 18})" fill="none" stroke="${color}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="9" y="9" width="18" height="18" rx="3"/>
+        <rect x="14" y="14" width="8" height="8" rx="1"/>
+        <line x1="13" y1="3" x2="13" y2="9"/><line x1="23" y1="3" x2="23" y2="9"/>
+        <line x1="13" y1="27" x2="13" y2="33"/><line x1="23" y1="27" x2="23" y2="33"/>
+        <line x1="3" y1="13" x2="9" y2="13"/><line x1="3" y1="23" x2="9" y2="23"/>
+        <line x1="27" y1="13" x2="33" y2="13"/><line x1="27" y1="23" x2="33" y2="23"/>
+      </g>`;
+    case 2: // Bolt / Speed
+      return `<g transform="translate(${cx - 18}, ${cy - 18})" fill="none" stroke="${color}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="20 3 7 20 18 20 16 33 29 16 18 16 20 3"/>
+      </g>`;
+    case 3: // Database / Cylinder
+      return `<g transform="translate(${cx - 18}, ${cy - 18})" fill="none" stroke="${color}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="18" cy="8" rx="12" ry="5"/>
+        <path d="M6 8 V28 C6 30.8 11.4 33 18 33 C24.6 33 30 30.8 30 28 V8"/>
+        <path d="M6 18 C6 20.8 11.4 23 18 23 C24.6 23 30 20.8 30 18"/>
+      </g>`;
+    default: // Spark / Check node
+      return `<g transform="translate(${cx - 18}, ${cy - 18})" fill="none" stroke="${color}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="18" cy="18" r="13"/>
+        <polyline points="12 18 16.5 22.5 25 13.5"/>
+      </g>`;
+  }
+}
+
+/**
+ * Small stylized 3D-shaded Maya presenter badge in the bottom-right corner
+ * pointing toward the active diagram element without overlapping diagrams or captions.
+ */
+function renderCornerAvatar(
+  x: number,
+  y: number,
+  targetX: number,
+  targetY: number,
+  accent: string,
+  opacity: number
+): string {
+  const angle = Math.atan2(targetY - y, targetX - x);
+  const handX = x + Math.cos(angle) * 52;
+  const handY = y + Math.sin(angle) * 52;
+  return `
+    <g opacity="${opacity.toFixed(3)}">
+      <line x1="${handX.toFixed(1)}" y1="${handY.toFixed(1)}" x2="${targetX.toFixed(1)}" y2="${targetY.toFixed(1)}" stroke="${accent}" stroke-width="2.5" stroke-dasharray="6 6" opacity="0.55"/>
+      <circle cx="${x}" cy="${y}" r="46" fill="#0F172A" stroke="${accent}" stroke-width="2.5"/>
+      <circle cx="${x}" cy="${y}" r="42" fill="url(#cfAvatarGlow)"/>
+      <!-- Hair & shoulders -->
+      <path d="M ${x - 24} ${y + 34} C ${x - 22} ${y + 14}, ${x + 22} ${y + 14}, ${x + 24} ${y + 34} Z" fill="#1E293B" stroke="#38BDF8" stroke-width="1.5"/>
+      <path d="M ${x - 19} ${y - 4} C ${x - 22} ${y - 28}, ${x + 22} ${y - 28}, ${x + 19} ${y - 4} C ${x + 20} ${y + 8}, ${x + 15} ${y + 14}, ${x + 12} ${y + 14} L ${x - 12} ${y + 14} C ${x - 15} ${y + 14}, ${x - 20} ${y + 8}, ${x - 19} ${y - 4} Z" fill="#1F1614"/>
+      <!-- Face -->
+      <circle cx="${x}" cy="${y - 4}" r="14" fill="#D99B78"/>
+      <circle cx="${x - 5}" cy="${y - 6}" r="2" fill="#1E1B18"/>
+      <circle cx="${x + 5}" cy="${y - 6}" r="2" fill="#1E1B18"/>
+      <path d="M ${x - 4} ${y + 2} Q ${x} ${y + 6} ${x + 4} ${y + 2}" fill="none" stroke="#7C3F2C" stroke-width="1.8" stroke-linecap="round"/>
+      <!-- Pointing hand indicator -->
+      <circle cx="${handX.toFixed(1)}" cy="${handY.toFixed(1)}" r="7" fill="${accent}"/>
+    </g>
+  `;
+}
+
 export interface RenderSvgOptions {
   scene: StoryboardScene;
   width: number;
@@ -179,69 +257,60 @@ export function buildSceneSvg(opts: RenderSvgOptions): string {
   const p = getPalette(visualStyle);
   const isVertical = height > width;
   const isSquare = width === height;
-  const padX = isVertical ? 76 : isSquare ? 72 : 96;
-  const headerY = isVertical ? 96 : 64;
-  const titleFontSize = isVertical ? 54 : isSquare ? 44 : 46;
-  const contentTop = isVertical ? 270 : 185;
-  const contentBottom = height - (isVertical ? 320 : 180);
+  const padX = isVertical ? 64 : isSquare ? 68 : 88;
+  const headerY = isVertical ? 84 : 58;
+  const titleLines = wrapText(scene.title, isVertical ? 24 : 42, 3);
+  const titleFontSize = isVertical
+    ? titleLines.length > 2 ? 46 : 52
+    : isSquare
+      ? titleLines.length > 2 ? 38 : 44
+      : titleLines.length > 2 ? 40 : 46;
+  const projectLabelLines = wrapText(
+    `SCENE ${String(sceneNumber).padStart(2, '0')} / ${String(totalScenes).padStart(2, '0')}  ·  ${projectTitle}`,
+    isVertical ? 44 : 74,
+    2
+  );
+  const progressBarY = headerY + projectLabelLines.length * (isVertical ? 28 : 24) + 8;
+  const progressBarH = isVertical ? 10 : 8;
+  const titleStartY = progressBarY + progressBarH + (isVertical ? 54 : 48);
+  const headerBottomY = titleStartY + (titleLines.length - 1) * (titleFontSize + 10) + 22;
+  const contentTop = Math.max(isVertical ? 260 : 185, headerBottomY);
+  const contentBottom = height - (isVertical ? 310 : 170);
   const contentH = contentBottom - contentTop;
   const contentW = width - padX * 2;
   const introAlpha = easeOutCubic(progress * 4.5);
+  const entryEase = easeOutCubic(progress / 0.14);
+  const entryScale = 0.96 + 0.04 * entryEase;
+  const entryShiftX = Math.round((1 - entryEase) * 28);
+  const sceneMotionTransform = `translate(${(width / 2) * (1 - entryScale) + entryShiftX}, ${(height / 2) * (1 - entryScale)}) scale(${entryScale.toFixed(4)})`;
 
   // Subtle background grid
   const gridSize = 64;
   let bodyContent = '';
 
   const renderHeader = () => {
-    const titleLines = wrapText(scene.title, isVertical ? 28 : 48, 2);
     const barW = Math.round(((sceneNumber - 1 + clamp(progress)) / Math.max(1, totalScenes)) * contentW);
     return `
       <g opacity="${introAlpha.toFixed(3)}">
-        <text x="${padX}" y="${headerY}" font-family="JetBrains Mono, monospace" font-size="${isVertical ? 24 : 20}" fill="${p.muted}" letter-spacing="1.2">${esc(`SCENE ${String(sceneNumber).padStart(2, '0')} / ${String(totalScenes).padStart(2, '0')}  ·  ${projectTitle.slice(0, 42)}`)}</text>
-        <rect x="${padX}" y="${headerY + 18}" width="${contentW}" height="3" rx="2" fill="${p.border}"/>
-        <rect x="${padX}" y="${headerY + 18}" width="${Math.max(24, barW)}" height="3" rx="2" fill="${p.accent}"/>
+        ${projectLabelLines
+          .map(
+            (ln, i) =>
+              `<text x="${padX}" y="${headerY + i * (isVertical ? 28 : 24)}" font-family="JetBrains Mono, monospace" font-size="${isVertical ? 23 : 20}" fill="${p.muted}" letter-spacing="1">${esc(ln)}</text>`
+          )
+          .join('')}
+        <rect x="${padX}" y="${progressBarY}" width="${contentW}" height="${progressBarH}" rx="${progressBarH / 2}" fill="${p.border}"/>
+        <rect x="${padX}" y="${progressBarY}" width="${Math.max(28, barW)}" height="${progressBarH}" rx="${progressBarH / 2}" fill="${p.accent}"/>
         ${titleLines
           .map(
             (ln, i) =>
-              `<text x="${padX}" y="${headerY + (isVertical ? 82 : 74) + i * (titleFontSize + 8)}" font-family="Noto Sans, sans-serif" font-weight="700" font-size="${titleFontSize}" fill="${p.text}">${esc(ln)}</text>`
+              `<text x="${padX}" y="${titleStartY + i * (titleFontSize + 10)}" font-family="Noto Sans, sans-serif" font-weight="800" font-size="${titleFontSize}" fill="${p.text}">${esc(ln)}</text>`
           )
           .join('')}
       </g>
     `;
   };
 
-  if (scene.visualType === 'title_intro') {
-    const headLines = wrapText(scene.title, isVertical ? 18 : 28, 3);
-    const headSize = isVertical ? 82 : 86;
-    const blockY = isVertical ? height * 0.31 : height * 0.33;
-    const accentW = Math.round(140 * easeOutCubic(progress * 2.5));
-    const subOpacity = easeOutCubic((progress - 0.12) * 3);
-    const tags = scene.onScreenText?.slice(0, 3) ?? [];
-    bodyContent = `
-      <g>
-        <rect x="${padX}" y="${blockY - 76}" width="${accentW}" height="6" rx="3" fill="${p.accent}"/>
-        <text x="${padX}" y="${blockY - 98}" font-family="JetBrains Mono, monospace" font-size="${isVertical ? 26 : 22}" fill="${p.accent}" letter-spacing="1.5">CREATORFORGE AI · TECHNICAL EXPLAINER</text>
-        ${headLines
-          .map((ln, idx) => {
-            const dy = Math.round((1 - easeOutCubic(progress * 3 - idx * 0.2)) * 28);
-            const op = easeOutCubic(progress * 3 - idx * 0.2);
-            return `<text x="${padX}" y="${blockY + idx * (headSize + 14) + dy}" opacity="${op.toFixed(3)}" font-family="Noto Sans, sans-serif" font-weight="800" font-size="${headSize}" fill="${p.text}">${esc(ln)}</text>`;
-          })
-          .join('')}
-        <g opacity="${subOpacity.toFixed(3)}">
-          ${tags
-            .map((tag, idx) => {
-              const yPos = blockY + headLines.length * (headSize + 14) + 38 + idx * (isVertical ? 56 : 48);
-              return `
-                <rect x="${padX}" y="${yPos - 26}" width="10" height="10" rx="2" fill="${idx === 0 ? p.accent : p.success}"/>
-                <text x="${padX + 26}" y="${yPos - 14}" font-family="Noto Sans, sans-serif" font-size="${isVertical ? 34 : 30}" fill="${p.muted}">${esc(tag)}</text>
-              `;
-            })
-            .join('')}
-        </g>
-      </g>
-    `;
-  } else if (scene.visualType === 'code_walkthrough' && scene.codeBlock) {
+  if (scene.visualType === 'code_walkthrough' && scene.codeBlock) {
     const codeLines = scene.codeBlock.code.split('\n').slice(0, 18);
     const lineH = isVertical ? 46 : Math.min(44, Math.floor((contentH - 96) / Math.max(codeLines.length, 6)));
     const codeFontSize = isVertical ? 25 : Math.min(24, Math.max(17, Math.floor(lineH * 0.58)));
@@ -296,8 +365,10 @@ export function buildSceneSvg(opts: RenderSvgOptions): string {
     const edges = scene.diagram.edges || [];
     const maxCol = Math.max(1, ...nodes.map((n) => n.col));
     const maxRow = Math.max(1, ...nodes.map((n) => n.row));
-    const nodeW = isVertical ? Math.min(280, Math.floor(contentW / 2.2)) : Math.min(290, Math.floor(contentW / (maxCol + 1.5)));
-    const nodeH = isVertical ? 128 : 132;
+    const nodeW = isVertical
+      ? Math.min(340, Math.floor((contentW - 40) / 2))
+      : Math.min(340, Math.floor((contentW - 60) / Math.max(1.8, maxCol + 1.1)));
+    const nodeH = isVertical ? 148 : 154;
 
     const coords = new Map<string, { cx: number; cy: number; x: number; y: number }>();
     for (const node of nodes) {
@@ -306,24 +377,25 @@ export function buildSceneSvg(opts: RenderSvgOptions): string {
       let cx: number;
       let cy: number;
       if (isVertical) {
-        // Vertical layout stacks nicely top-to-bottom for 9:16 Reels/Shorts
         const idx = nodes.indexOf(node);
-        const stepY = contentH / Math.max(nodes.length, 1);
-        cx = width / 2 + (idx % 2 === 0 ? -95 : 95);
-        cy = contentTop + 90 + idx * stepY;
+        const stepY = (contentH - 120) / Math.max(nodes.length, 1);
+        cx = width / 2 + (idx % 2 === 0 ? -110 : 110);
+        cy = contentTop + 80 + idx * stepY;
       } else {
         cx = padX + nodeW / 2 + colFrac * Math.max(1, contentW - nodeW);
-        cy = contentTop + 90 + nodeH / 2 + rowFrac * Math.max(1, contentH - nodeH - 180);
+        cy = contentTop + 40 + nodeH / 2 + rowFrac * Math.max(1, contentH - nodeH - 80);
       }
       coords.set(node.id, { cx, cy, x: cx - nodeW / 2, y: cy - nodeH / 2 });
     }
+
+    const activeIdx = Math.min(nodes.length - 1, Math.floor(clamp(progress) * nodes.length));
 
     const edgeSvg = edges
       .map((edge, idx) => {
         const from = coords.get(edge.from);
         const to = coords.get(edge.to);
         if (!from || !to) return '';
-        const edgeProg = easeOutCubic(progress * 2.2 - idx * 0.16);
+        const edgeProg = easeOutCubic(progress * 2.2 - idx * 0.14);
         const x1 = from.cx;
         const y1 = from.cy;
         const x2 = to.cx;
@@ -331,15 +403,16 @@ export function buildSceneSvg(opts: RenderSvgOptions): string {
         const mx = (x1 + x2) / 2;
         const my = (y1 + y2) / 2;
         const dash = edge.style === 'dashed' ? 'stroke-dasharray="10 8"' : '';
-        const packetT = ((progress * 2.4 + idx * 0.27) % 1);
+        const packetT = ((progress * 2.6 + idx * 0.27) % 1);
         const px = x1 + (x2 - x1) * packetT;
         const py = y1 + (y2 - y1) * packetT;
 
         return `
           <g opacity="${edgeProg.toFixed(3)}">
-            <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${edge.style === 'dashed' ? p.warning : p.accent}" stroke-width="3.5" ${dash} opacity="0.72"/>
-            ${edge.animated !== false && progress > 0.15 ? `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="9" fill="${edge.style === 'dashed' ? p.warning : '#7DD3FC'}" opacity="0.95"/>` : ''}
-            ${edge.label ? `<rect x="${mx - 66}" y="${my - 20}" width="132" height="28" rx="6" fill="${p.bgAlt}" stroke="${p.border}" stroke-width="1"/><text x="${mx}" y="${my}" font-family="JetBrains Mono, monospace" font-size="16" fill="${p.text}" text-anchor="middle">${esc(edge.label.slice(0, 16))}</text>` : ''}
+            <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${edge.style === 'dashed' ? p.warning : p.accent}" stroke-width="8" opacity="0.18"/>
+            <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${edge.style === 'dashed' ? p.warning : p.accent}" stroke-width="3.5" ${dash} opacity="0.85"/>
+            ${edge.animated !== false && progress > 0.1 ? `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="9" fill="${edge.style === 'dashed' ? p.warning : '#7DD3FC'}" opacity="0.98"/>` : ''}
+            ${edge.label ? `<rect x="${mx - 76}" y="${my - 22}" width="152" height="32" rx="8" fill="${p.bgAlt}" stroke="${p.border}" stroke-width="1.5"/><text x="${mx}" y="${my}" font-family="JetBrains Mono, monospace" font-size="17" font-weight="600" fill="${p.text}" text-anchor="middle">${esc(edge.label.slice(0, 18))}</text>` : ''}
           </g>
         `;
       })
@@ -349,26 +422,37 @@ export function buildSceneSvg(opts: RenderSvgOptions): string {
       .map((node, idx) => {
         const pos = coords.get(node.id);
         if (!pos) return '';
-        const op = easeOutCubic(progress * 2.8 - idx * 0.14);
-        const dy = Math.round((1 - op) * 20);
+        const isActive = idx === activeIdx;
+        const op = idx <= activeIdx ? 1 : 0.42;
         const rc = ROLE_COLORS[node.role] || ROLE_COLORS.service;
+        const depth = 12;
         return `
-          <g opacity="${op.toFixed(3)}" transform="translate(0, ${dy})">
-            <rect x="${pos.x}" y="${pos.y}" width="${nodeW}" height="${nodeH}" rx="14" fill="${rc.bg}" stroke="${rc.stroke}" stroke-width="2.5"/>
-            <text x="${pos.cx}" y="${pos.y + 34}" font-family="JetBrains Mono, monospace" font-size="15" font-weight="600" fill="${rc.stroke}" text-anchor="middle" letter-spacing="1.2">${rc.label}</text>
-            <text x="${pos.cx}" y="${pos.y + 72}" font-family="Noto Sans, sans-serif" font-weight="700" font-size="${isVertical ? 28 : 26}" fill="${p.text}" text-anchor="middle">${esc(node.label.slice(0, 18))}</text>
-            ${node.sublabel ? `<text x="${pos.cx}" y="${pos.y + 104}" font-family="Noto Sans, sans-serif" font-size="19" fill="${p.muted}" text-anchor="middle">${esc(node.sublabel.slice(0, 22))}</text>` : ''}
+          <g opacity="${op}">
+            <!-- 3D drop shadow & extruded bottom/side depth face -->
+            <rect x="${pos.x + 6}" y="${pos.y + depth + 4}" width="${nodeW}" height="${nodeH}" rx="18" fill="#030712" opacity="0.72"/>
+            <rect x="${pos.x}" y="${pos.y + depth}" width="${nodeW}" height="${nodeH}" rx="16" fill="${rc.stroke}" opacity="0.32"/>
+            ${isActive ? `<rect x="${pos.x - 6}" y="${pos.y - 6}" width="${nodeW + 12}" height="${nodeH + 12}" rx="20" fill="none" stroke="${rc.stroke}" stroke-width="3.5" opacity="0.7"/>` : ''}
+            <rect x="${pos.x}" y="${pos.y}" width="${nodeW}" height="${nodeH}" rx="16" fill="${rc.bg}" stroke="${rc.stroke}" stroke-width="${isActive ? 3.5 : 2.2}"/>
+            <line x1="${pos.x + 16}" y1="${pos.y + 2}" x2="${pos.x + nodeW - 16}" y2="${pos.y + 2}" stroke="#FFFFFF" stroke-width="1.5" opacity="0.28"/>
+            <text x="${pos.cx}" y="${pos.y + 36}" font-family="JetBrains Mono, monospace" font-size="16" font-weight="700" fill="${rc.stroke}" text-anchor="middle" letter-spacing="1.2">${rc.label}</text>
+            <text x="${pos.cx}" y="${pos.y + 78}" font-family="Noto Sans, sans-serif" font-weight="800" font-size="${isVertical ? 30 : 28}" fill="${p.text}" text-anchor="middle">${esc(node.label.slice(0, 20))}</text>
+            ${node.sublabel ? `<text x="${pos.cx}" y="${pos.y + 114}" font-family="Noto Sans, sans-serif" font-size="20" fill="${p.muted}" text-anchor="middle">${esc(node.sublabel.slice(0, 24))}</text>` : ''}
           </g>
         `;
       })
       .join('');
 
+    const avatarX = width - padX - 54;
+    const avatarY = contentBottom - 54;
+    const activeNodePos = coords.get(nodes[activeIdx]?.id) || { cx: width / 2, cy: contentTop + contentH / 2 };
+
     bodyContent = `
       ${renderHeader()}
-      <g>
+      <g transform="${sceneMotionTransform}">
         ${edgeSvg}
         ${nodeSvg}
       </g>
+      ${renderCornerAvatar(avatarX, avatarY, activeNodePos.cx, activeNodePos.cy, p.accent, introAlpha)}
     `;
   } else if (scene.visualType === 'comparison' && scene.comparison) {
     const { leftTitle, leftPoints, rightTitle, rightPoints } = scene.comparison;
@@ -435,57 +519,196 @@ export function buildSceneSvg(opts: RenderSvgOptions): string {
     `;
   } else if (scene.visualType === 'step_by_step' && scene.steps && scene.steps.length > 0) {
     const steps = scene.steps.slice(0, 4);
-    const stepH = Math.min(130, Math.floor((contentH - 40) / steps.length) - 18);
+    const activeIdx = Math.min(steps.length - 1, Math.floor(clamp(progress) * steps.length));
+    const centerX = width / 2;
+    const centerY = contentTop + contentH / 2;
+    const nodeW = isVertical ? Math.min(contentW - 40, 560) : Math.min(360, Math.floor((contentW - 90) / Math.min(steps.length, 2)));
+    const nodeH = isVertical ? 148 : 170;
+
+    const positions = steps.map((_, idx) => {
+      if (isVertical) {
+        const gap = Math.min(200, Math.floor(contentH / Math.max(steps.length, 1)));
+        const startY = centerY - ((steps.length - 1) * gap) / 2;
+        return { cx: centerX, cy: startY + idx * gap };
+      }
+      if (steps.length <= 3) {
+        const span = contentW - nodeW - 40;
+        const x = padX + nodeW / 2 + (steps.length === 1 ? span / 2 : (idx / (steps.length - 1)) * span);
+        return { cx: x, cy: centerY };
+      }
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const colGap = 72;
+      const rowGap = 56;
+      return {
+        cx: centerX + (col === 0 ? -(nodeW / 2 + colGap / 2) : nodeW / 2 + colGap / 2),
+        cy: centerY + (row === 0 ? -(nodeH / 2 + rowGap / 2) : nodeH / 2 + rowGap / 2),
+      };
+    });
+
+    const connectorSvg = positions
+      .slice(0, -1)
+      .map((pos, idx) => {
+        const nextPos = positions[idx + 1];
+        const revealed = progress >= idx / steps.length;
+        const accent = FEATURE_ACCENTS[idx % FEATURE_ACCENTS.length].stroke;
+        return `<line x1="${pos.cx}" y1="${pos.cy}" x2="${nextPos.cx}" y2="${nextPos.cy}" stroke="${accent}" stroke-width="4" stroke-dasharray="10 8" opacity="${revealed ? '0.65' : '0.18'}"/>`;
+      })
+      .join('');
+
+    const nodesSvg = steps
+      .map((st, idx) => {
+        const pos = positions[idx];
+        const theme = FEATURE_ACCENTS[idx % FEATURE_ACCENTS.length];
+        const isActive = idx === activeIdx;
+        const isRevealed = idx <= activeIdx;
+        const op = isRevealed ? 1 : 0.35;
+        const titleLines = wrapText(`${st.number}. ${st.title}`, isVertical ? 28 : 22, 2);
+        const detailLines = wrapText(st.detail, isVertical ? 36 : 26, 2);
+        const x = pos.cx - nodeW / 2;
+        const y = pos.cy - nodeH / 2;
+        return `
+          <g opacity="${op}">
+            ${isActive ? `<rect x="${x - 6}" y="${y - 6}" width="${nodeW + 12}" height="${nodeH + 12}" rx="22" fill="none" stroke="${theme.stroke}" stroke-width="3" opacity="0.55"/>` : ''}
+            <rect x="${x}" y="${y}" width="${nodeW}" height="${nodeH}" rx="18" fill="${theme.bg}" stroke="${theme.stroke}" stroke-width="${isActive ? 3.5 : 2}"/>
+            ${renderFeatureIcon(idx, x + 38, y + 40, theme.stroke)}
+            ${titleLines
+              .map(
+                (ln, li) =>
+                  `<text x="${x + 70}" y="${y + 38 + li * 30}" font-family="Noto Sans, sans-serif" font-weight="800" font-size="${isVertical ? 28 : 24}" fill="${p.text}">${esc(ln)}</text>`
+              )
+              .join('')}
+            ${detailLines
+              .map(
+                (ln, li) =>
+                  `<text x="${x + 24}" y="${y + 104 + li * 26}" font-family="Noto Sans, sans-serif" font-size="${isVertical ? 23 : 20}" fill="${p.muted}">${esc(ln)}</text>`
+              )
+              .join('')}
+          </g>
+        `;
+      })
+      .join('');
+
+    const activePos = positions[activeIdx] || { cx: centerX, cy: centerY };
     bodyContent = `
       ${renderHeader()}
-      <g>
-        ${steps
-          .map((st, idx) => {
-            const op = easeOutCubic(progress * 2.8 - idx * 0.22);
-            const y = contentTop + 20 + idx * (stepH + 22);
-            const dx = Math.round((1 - op) * 32);
-            return `
-              <g opacity="${op.toFixed(3)}" transform="translate(${dx}, 0)">
-                <rect x="${padX}" y="${y}" width="${contentW}" height="${stepH}" rx="14" fill="${p.surface}" stroke="${p.border}" stroke-width="2"/>
-                <rect x="${padX + 24}" y="${y + Math.floor((stepH - 54) / 2)}" width="54" height="54" rx="12" fill="${p.accentSoft}" stroke="${p.accent}" stroke-width="1.5"/>
-                <text x="${padX + 51}" y="${y + Math.floor(stepH / 2) + 10}" font-family="JetBrains Mono, monospace" font-weight="700" font-size="26" fill="${p.accent}" text-anchor="middle">${st.number}</text>
-                <text x="${padX + 102}" y="${y + 46}" font-family="Noto Sans, sans-serif" font-weight="700" font-size="${isVertical ? 30 : 28}" fill="${p.text}">${esc(st.title)}</text>
-                <text x="${padX + 102}" y="${y + 84}" font-family="Noto Sans, sans-serif" font-size="${isVertical ? 23 : 22}" fill="${p.muted}">${esc(st.detail.slice(0, isVertical ? 48 : 84))}</text>
-              </g>
-            `;
-          })
-          .join('')}
+      <g transform="${sceneMotionTransform}">
+        ${connectorSvg}
+        ${nodesSvg}
       </g>
+      ${renderCornerAvatar(width - padX - 54, contentBottom - 54, activePos.cx, activePos.cy, FEATURE_ACCENTS[activeIdx % FEATURE_ACCENTS.length].stroke, introAlpha)}
     `;
   } else {
-    // animated_text, animated_icons, conclusion, or graceful fallback when structured data omitted
-    const items = scene.onScreenText?.length ? scene.onScreenText : wrapText(scene.narrationText, 56, 3);
-    const isOutro = scene.visualType === 'conclusion';
-    const cardH = Math.min(126, Math.floor((contentH - 60) / Math.max(items.length, 2)) - 20);
+    // Large centred animated diagram replacing plain text cards
+    const rawItems = scene.onScreenText?.length ? scene.onScreenText : wrapText(scene.narrationText, 48, 3);
+    const items = rawItems.slice(0, 4);
+    const activeIdx = Math.min(items.length - 1, Math.floor(clamp(progress) * items.length));
+    const centerX = width / 2;
+    const centerY = contentTop + contentH / 2 - (isVertical ? 20 : 10);
+    const nodeW = isVertical ? Math.min(contentW - 32, 460) : Math.min(390, Math.floor((contentW - 96) / 2));
+    const nodeH = isVertical ? 148 : 164;
+
+    const positions = items.map((_, idx) => {
+      if (items.length === 1) return { cx: centerX, cy: centerY };
+      if (isVertical) {
+        const stepY = Math.min(185, Math.floor((contentH - 80) / items.length));
+        const startY = centerY - ((items.length - 1) * stepY) / 2;
+        return { cx: centerX + (idx % 2 === 0 ? -40 : 40), cy: startY + idx * stepY };
+      }
+      if (items.length === 2) {
+        return {
+          cx: centerX + (idx === 0 ? -(nodeW / 2 + 44) : nodeW / 2 + 44),
+          cy: centerY,
+        };
+      }
+      if (items.length === 3) {
+        const coords3 = [
+          { cx: centerX, cy: centerY - 120 },
+          { cx: centerX - (nodeW / 2 + 44), cy: centerY + 115 },
+          { cx: centerX + (nodeW / 2 + 44), cy: centerY + 115 },
+        ];
+        return coords3[idx];
+      }
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      return {
+        cx: centerX + (col === 0 ? -(nodeW / 2 + 44) : nodeW / 2 + 44),
+        cy: centerY + (row === 0 ? -(nodeH / 2 + 34) : nodeH / 2 + 34),
+      };
+    });
+
+    const hubRadius = isVertical ? 54 : 60;
+    const spokesSvg =
+      items.length > 1
+        ? positions
+            .map((pos, idx) => {
+              const theme = FEATURE_ACCENTS[idx % FEATURE_ACCENTS.length];
+              const isActive = idx === activeIdx;
+              const isRevealed = idx <= activeIdx;
+              const packetT = (progress * 3 + idx * 0.25) % 1;
+              const px = centerX + (pos.cx - centerX) * packetT;
+              const py = centerY + (pos.cy - centerY) * packetT;
+              return `
+                <g opacity="${isRevealed ? '0.9' : '0.25'}">
+                  <line x1="${centerX}" y1="${centerY}" x2="${pos.cx}" y2="${pos.cy}" stroke="${theme.stroke}" stroke-width="${isActive ? 4.5 : 2.5}" stroke-dasharray="${isActive ? '' : '8 6'}"/>
+                  ${isActive ? `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="8" fill="${theme.stroke}"/>` : ''}
+                </g>
+              `;
+            })
+            .join('')
+        : '';
+
+    const nodesSvg = items
+      .map((item, idx) => {
+        const pos = positions[idx];
+        const theme = FEATURE_ACCENTS[idx % FEATURE_ACCENTS.length];
+        const isActive = idx === activeIdx;
+        const isRevealed = idx <= activeIdx;
+        const op = isRevealed ? 1 : 0.35;
+        const x = pos.cx - nodeW / 2;
+        const y = pos.cy - nodeH / 2;
+        const lines = wrapText(item, isVertical ? 26 : 24, 3);
+        const fontSize = isVertical ? 30 : 28;
+        const textStartY = pos.cy - ((lines.length - 1) * (fontSize + 6)) / 2 + 8;
+        return `
+          <g opacity="${op}">
+            <rect x="${x + 5}" y="${y + 12}" width="${nodeW}" height="${nodeH}" rx="20" fill="#030712" opacity="0.72"/>
+            <rect x="${x}" y="${y + 10}" width="${nodeW}" height="${nodeH}" rx="20" fill="${theme.stroke}" opacity="0.32"/>
+            ${isActive ? `<rect x="${x - 7}" y="${y - 7}" width="${nodeW + 14}" height="${nodeH + 14}" rx="24" fill="none" stroke="${theme.stroke}" stroke-width="3.5" opacity="0.65"/>` : ''}
+            <rect x="${x}" y="${y}" width="${nodeW}" height="${nodeH}" rx="20" fill="${theme.bg}" stroke="${theme.stroke}" stroke-width="${isActive ? 3.5 : 2}"/>
+            <line x1="${x + 18}" y1="${y + 2}" x2="${x + nodeW - 18}" y2="${y + 2}" stroke="#FFFFFF" stroke-width="1.5" opacity="0.28"/>
+            ${renderFeatureIcon(idx, x + 42, pos.cy, theme.stroke)}
+            ${lines
+              .map(
+                (ln, li) =>
+                  `<text x="${x + 76}" y="${textStartY + li * (fontSize + 6)}" font-family="Noto Sans, sans-serif" font-weight="700" font-size="${fontSize}" fill="${p.text}">${esc(ln)}</text>`
+              )
+              .join('')}
+          </g>
+        `;
+      })
+      .join('');
+
+    const hubSvg =
+      items.length > 2
+        ? `<g>
+            <circle cx="${centerX}" cy="${centerY}" r="${hubRadius + 8}" fill="${p.accent}" opacity="0.16"/>
+            <circle cx="${centerX}" cy="${centerY}" r="${hubRadius}" fill="${p.surfaceElevated}" stroke="${p.accent}" stroke-width="3"/>
+            <text x="${centerX}" y="${centerY + 8}" font-family="JetBrains Mono, monospace" font-weight="700" font-size="22" fill="${p.text}" text-anchor="middle">${String(sceneNumber).padStart(2, '0')}</text>
+          </g>`
+        : '';
+
+    const activePos = positions[activeIdx] || { cx: centerX, cy: centerY };
+    const activeAccent = FEATURE_ACCENTS[activeIdx % FEATURE_ACCENTS.length].stroke;
+
     bodyContent = `
       ${renderHeader()}
-      <g>
-        ${items
-          .slice(0, 4)
-          .map((item, idx) => {
-            const op = easeOutCubic(progress * 2.6 - idx * 0.2);
-            const y = contentTop + 26 + idx * (cardH + 22);
-            const lines = wrapText(item, isVertical ? 36 : 56, 2);
-            return `
-              <g opacity="${op.toFixed(3)}">
-                <rect x="${padX}" y="${y}" width="${contentW}" height="${cardH}" rx="14" fill="${p.surface}" stroke="${idx === 0 || isOutro ? p.accent : p.border}" stroke-width="2"/>
-                <rect x="${padX + 26}" y="${y + Math.floor((cardH - 16) / 2)}" width="16" height="16" rx="4" fill="${isOutro ? p.success : p.accent}"/>
-                ${lines
-                  .map(
-                    (ln, li) =>
-                      `<text x="${padX + 64}" y="${y + Math.floor(cardH / 2) + (lines.length === 1 ? 10 : li === 0 ? -4 : 30)}" font-family="Noto Sans, sans-serif" font-weight="600" font-size="${isVertical ? 30 : 28}" fill="${p.text}">${esc(ln)}</text>`
-                  )
-                  .join('')}
-              </g>
-            `;
-          })
-          .join('')}
+      <g transform="${sceneMotionTransform}">
+        ${spokesSvg}
+        ${nodesSvg}
+        ${hubSvg}
       </g>
+      ${renderCornerAvatar(width - padX - 54, contentBottom - 54, activePos.cx, activePos.cy, activeAccent, introAlpha)}
     `;
   }
 
@@ -494,9 +717,13 @@ export function buildSceneSvg(opts: RenderSvgOptions): string {
     <pattern id="cfGrid" width="${gridSize}" height="${gridSize}" patternUnits="userSpaceOnUse">
       <path d="M ${gridSize} 0 L 0 0 0 ${gridSize}" fill="none" stroke="${p.grid}" stroke-width="1"/>
     </pattern>
-    <radialGradient id="cfGlow" cx="80%" cy="18%" r="65%">
-      <stop offset="0%" stop-color="${p.accent}" stop-opacity="0.13"/>
+    <radialGradient id="cfGlow" cx="78%" cy="18%" r="65%">
+      <stop offset="0%" stop-color="${p.accent}" stop-opacity="0.16"/>
       <stop offset="100%" stop-color="${p.bg}" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="cfAvatarGlow" cx="50%" cy="35%" r="60%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>
     </radialGradient>
   </defs>
   <rect width="${width}" height="${height}" fill="${p.bg}"/>

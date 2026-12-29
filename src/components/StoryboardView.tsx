@@ -436,29 +436,19 @@ export function StoryboardView({
           {/* Scene editor + live preview */}
           {activeScene && (
             <div className="lg:col-span-8 space-y-5">
-              <SceneVisualPreview
-                scene={activeScene}
-                aspectRatio={project.aspectRatio}
-                visualStyle={project.visualStyle}
-                projectTitle={project.title}
-                sceneNumber={activeIndex + 1}
-                totalScenes={scenes.length}
-                progress={0.85}
-              />
-
-              {activeScene.visualMode === 'ai_3d_video' && (
+              {activeScene.visualMode === 'ai_3d_video' ? (
                 <div className="rounded-xl border border-slate-800/80 bg-[#0F1522] p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="text-[13px] font-semibold text-slate-100">
-                        AI Scene Opening Frame
+                        3D AI Scene Preview
                       </p>
                       <p className="text-[11.5px] text-slate-400">
                         {activeScene.sceneImageApproved
-                          ? 'Approved for Veo animation'
+                          ? 'Approved for Veo 3D animation'
                           : activeScene.sceneImageBase64
-                            ? 'Review this image and approve it before generating video'
-                            : 'Generate the opening frame using the Maya presenter reference'}
+                            ? 'Review this 3D frame and approve it before generating video'
+                            : 'Generate the 3D opening frame using the Maya presenter reference'}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -476,10 +466,10 @@ export function StoryboardView({
                           <ImageIcon className="h-3.5 w-3.5" />
                         )}
                         {generatingImageSceneId === activeScene.id
-                          ? 'Generating...'
+                          ? 'Generating 3D Frame...'
                           : activeScene.sceneImageBase64
                             ? 'Regenerate Image'
-                            : 'Generate Image'}
+                            : 'Generate 3D Image'}
                       </button>
                       {activeScene.sceneImageBase64 && (
                         <button
@@ -502,16 +492,33 @@ export function StoryboardView({
                     </div>
                   </div>
 
-                  {activeScene.sceneImageBase64 && (
+                  {activeScene.sceneImageBase64 ? (
                     <div className="overflow-hidden rounded-lg border border-slate-800 bg-[#0B0F17] flex items-center justify-center">
                       <img
                         src={`data:${activeScene.sceneImageMimeType || 'image/png'};base64,${activeScene.sceneImageBase64}`}
-                        alt={`Scene ${activeIndex + 1} opening frame`}
-                        className="max-h-[340px] w-auto object-contain"
+                        alt={`Scene ${activeIndex + 1} 3D frame`}
+                        className="max-h-[440px] w-full object-contain"
                       />
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-slate-700/80 bg-[#0B0F17] p-8 text-center space-y-2">
+                      <p className="text-sm font-medium text-slate-200">{activeScene.title}</p>
+                      <p className="text-xs text-slate-400 max-w-xl mx-auto leading-relaxed">
+                        {activeScene.videoPrompt || activeScene.visualDescription}
+                      </p>
                     </div>
                   )}
                 </div>
+              ) : (
+                <SceneVisualPreview
+                  scene={activeScene}
+                  aspectRatio={project.aspectRatio}
+                  visualStyle={project.visualStyle}
+                  projectTitle={project.title}
+                  sceneNumber={activeIndex + 1}
+                  totalScenes={scenes.length}
+                  progress={0.85}
+                />
               )}
 
               <div className="rounded-xl border border-slate-800/80 bg-[#0F1522] p-5 space-y-4">

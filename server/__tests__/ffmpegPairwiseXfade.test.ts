@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { SERVER_CONFIG } from '../config';
 import { mergeClipsPairwise, type FfmpegRunner, type MergeNode } from '../render/ffmpegRenderer';
+import { buildSceneSvg } from '../render/svgSceneBuilder';
 
 for (const sceneCount of [2, 5, 10, 24]) {
   test(`Pairwise xfade merge for ${sceneCount} scenes preserves duration, transitions, audio sync, and cleans intermediates`, async () => {
@@ -66,7 +67,7 @@ for (const sceneCount of [2, 5, 10, 24]) {
         const fcIdx = call.args.indexOf('-filter_complex');
         assert.ok(fcIdx !== -1);
         const fc = call.args[fcIdx + 1];
-        assert.match(fc, /xfade=transition=(fade|dissolve):duration=0\.5:offset=/);
+        assert.match(fc, /xfade=transition=(fade|dissolve|smoothleft|smoothright):duration=0\.5:offset=/);
         assert.match(fc, /\[0:a\]atrim=0:[0-9.]+,asetpts=PTS-STARTPTS\[a0\]/);
         assert.match(fc, /\[a0\]\[a1\]concat=n=2:v=0:a=1\[aout\]/);
       }
@@ -126,4 +127,37 @@ test('Pairwise xfade cleans up intermediate files on FFmpeg failure', async () =
 
 test('maxConcurrentRenders is limited to 1', () => {
   assert.equal(SERVER_CONFIG.maxConcurrentRenders, 1);
+});
+
+test('buildSceneSvg renders full header title without truncation and uses thicker progress bar', () => {
+  const svg = buildSceneSvg({
+    scene: {
+      id: 'sc-1',
+      order: 1,
+      title: 'Java Variables Explained for Everyone',
+      narrationText: 'A variable is a labeled box in memory.',
+      estimatedDurationSec: 6,
+      visualType: 'animated_text',
+      visualMode: 'motion_graphic',
+      visualDescription: 'Box diagram',
+      onScreenText: ['Memory Box', 'Data Type', 'Variable Name'],
+      animationInstructions: 'Reveal each part',
+      transition: 'slideleft',
+      highlightKeywords: ['variable'],
+    },
+    width: 1080,
+    height: 1920,
+    visualStyle: 'Modern Technical Explainer',
+    progress: 0.65,
+    sceneNumber: 2,
+    totalScenes: 10,
+    projectTitle: 'Java Fundamentals for Everyone',
+  });
+
+  assert.match(svg, /Java Variables Explained/);
+  assert.match(svg, /for Everyone/);
+  assert.match(svg, /Java Fundamentals for/);
+  assert.match(svg, /Everyone/);
+  assert.match(svg, /height="10"/); // thicker progress bar on 9:16
+  assert.match(svg, /Memory Box/);
 });
